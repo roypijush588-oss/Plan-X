@@ -1,0 +1,16 @@
+{
+  "name": "Madhyamik Focus — Class 10 Study Planner",
+  "short_name": "Madhyamik Focus",
+  "description": "A personal WBBSE Madhyamik 2027 study planner with exam routine, focus timer, practice and offline progress tracking.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#08111f",
+  "theme_color": "#0b1324",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
