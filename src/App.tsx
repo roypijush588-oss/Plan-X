@@ -1497,91 +1497,46 @@ export default function App() {
             </div>
           )}
 
-          <div className="card mt-16">
-            <div className="cal-top-row">
-              <div>
-                <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-                  <CalendarDays size={16} color="#5a8cff" />
-                  <span>Study Calendar</span>
-                </div>
-                <div className="card-sub">
-                  Pick any day to view its routine and track task progress
-                </div>
-              </div>
-              <div className="cal-mode-toggle" role="tablist" aria-label="Calendar view">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={calendarMode === 'week'}
-                  className={`cal-mode-btn ${calendarMode === 'week' ? 'active' : ''}`}
-                  onClick={() => {
-                    setCalendarMode('week');
-                    setCalendarAnchor(selectedDate);
-                  }}
-                >
-                  Week
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={calendarMode === 'month'}
-                  className={`cal-mode-btn ${calendarMode === 'month' ? 'active' : ''}`}
-                  onClick={() => {
-                    setCalendarMode('month');
-                    setCalendarAnchor(selectedDate);
-                  }}
-                >
-                  Month
-                </button>
-              </div>
-            </div>
-
+          <div className="card cal-card mt-16">
             <div className="cal-nav-bar">
-              <div className="cal-nav-group">
-                <button
-                  type="button"
-                  className="cal-nav-btn"
-                  aria-label={calendarMode === 'week' ? 'Previous week' : 'Previous month'}
-                  onClick={() =>
-                    setCalendarAnchor((prev) =>
-                      calendarMode === 'week' ? addDays(prev, -7) : shiftMonth(prev, -1)
-                    )
-                  }
-                >
-                  <ChevronLeft size={16} />
-                </button>
+              <button
+                type="button"
+                className="cal-nav-btn"
+                aria-label={calendarMode === 'week' ? 'Previous week' : 'Previous month'}
+                onClick={() =>
+                  setCalendarAnchor((prev) =>
+                    calendarMode === 'week' ? addDays(prev, -7) : shiftMonth(prev, -1)
+                  )
+                }
+              >
+                <ChevronLeft size={16} />
+              </button>
+
+              <div className="cal-period-center">
+                <CalendarDays size={18} className="cal-period-icon" />
                 <span className="cal-period-label">
                   {calendarMode === 'week'
                     ? formatWeekRange(weekDates)
                     : formatMonthYear(calendarAnchor)}
                 </span>
-                <button
-                  type="button"
-                  className="cal-nav-btn"
-                  aria-label={calendarMode === 'week' ? 'Next week' : 'Next month'}
-                  onClick={() =>
-                    setCalendarAnchor((prev) =>
-                      calendarMode === 'week' ? addDays(prev, 7) : shiftMonth(prev, 1)
-                    )
-                  }
-                >
-                  <ChevronRight size={16} />
-                </button>
               </div>
+
               <button
                 type="button"
-                className="cal-today-btn"
-                onClick={() => {
-                  setSelectedDate(today);
-                  setCalendarAnchor(today);
-                }}
+                className="cal-nav-btn"
+                aria-label={calendarMode === 'week' ? 'Next week' : 'Next month'}
+                onClick={() =>
+                  setCalendarAnchor((prev) =>
+                    calendarMode === 'week' ? addDays(prev, 7) : shiftMonth(prev, 1)
+                  )
+                }
               >
-                Today
+                <ChevronRight size={16} />
               </button>
             </div>
 
             {calendarMode === 'week' ? (
-              <div className="cal-grid">
+              <div className="cal-week-tray">
                 {weekDates.map((iso) => {
                   const prog = getDayProgress(iso);
                   const isToday = iso === today;
@@ -1594,21 +1549,15 @@ export default function App() {
                     <button
                       key={iso}
                       type="button"
-                      className={`cal-day-cell ${isToday ? 'today' : ''} ${isSelected ? 'selected' : ''} ${isComplete ? 'complete' : ''}`}
+                      className={`cal-week-cell ${isToday ? 'today' : ''} ${isSelected ? 'selected' : ''} ${isComplete ? 'complete' : ''}`}
                       onClick={() => setSelectedDate(iso)}
                     >
                       <span className="cal-day-short">{shortLabel}</span>
-                      <div className="cal-cell-top">
-                        <span className="cal-day-num">{dayNum}</span>
+                      <span className="cal-day-num">{dayNum}</span>
+                      <span className="cal-dot-slot">
                         {isToday && <span className="cal-today-dot" aria-label="Today" />}
-                      </div>
-                      <div className="cal-mini-bar">
-                        <div
-                          className={`cal-mini-fill ${isComplete ? 'complete' : ''}`}
-                          style={{ width: `${prog.percent}%` }}
-                        />
-                      </div>
-                      <span className="cal-cell-count">
+                      </span>
+                      <span className="cal-count-pill">
                         {prog.done}/{prog.total}
                       </span>
                     </button>
@@ -1624,7 +1573,7 @@ export default function App() {
                     </div>
                   ))}
                 </div>
-                <div className="cal-grid">
+                <div className="cal-month-grid">
                   {monthGridDates.map(({ iso, inMonth }) => {
                     const prog = getDayProgress(iso);
                     const isToday = iso === today;
@@ -1635,23 +1584,17 @@ export default function App() {
                       <button
                         key={iso}
                         type="button"
-                        className={`cal-day-cell ${inMonth ? '' : 'outside'} ${isToday ? 'today' : ''} ${isSelected ? 'selected' : ''} ${isComplete ? 'complete' : ''}`}
+                        className={`cal-month-cell ${inMonth ? '' : 'outside'} ${isToday ? 'today' : ''} ${isSelected ? 'selected' : ''} ${isComplete ? 'complete' : ''}`}
                         onClick={() => {
                           setSelectedDate(iso);
                           if (!inMonth) setCalendarAnchor(iso);
                         }}
                       >
-                        <div className="cal-cell-top">
-                          <span className="cal-day-num">{dayNum}</span>
+                        <span className="cal-day-num">{dayNum}</span>
+                        <span className="cal-dot-slot">
                           {isToday && <span className="cal-today-dot" aria-label="Today" />}
-                        </div>
-                        <div className="cal-mini-bar">
-                          <div
-                            className={`cal-mini-fill ${isComplete ? 'complete' : ''}`}
-                            style={{ width: `${prog.percent}%` }}
-                          />
-                        </div>
-                        <span className="cal-cell-count">
+                        </span>
+                        <span className="cal-count-pill">
                           {prog.done}/{prog.total}
                         </span>
                       </button>
@@ -1661,33 +1604,57 @@ export default function App() {
               </>
             )}
 
-            <div className="cal-summary">
-              <div>
-                <div className="cal-summary-title">
-                  <span>
-                    {activeDayPlan.label}, {fmtDate(selectedDate)}
-                  </span>
-                  {selectedDate === today && <span className="tag teal">Today</span>}
-                </div>
-                <div className="cal-summary-sub">
-                  {selectedDayProgress.routineDone}/{selectedDayProgress.routineTotal} routine blocks
-                  {selectedDayProgress.extraTotal > 0
-                    ? ` · ${selectedDayProgress.extraDone}/${selectedDayProgress.extraTotal} extra tasks`
-                    : ''}
-                </div>
-              </div>
-              <div className="cal-summary-right">
-                <span className={`tag ${selectedDayProgress.percent === 100 ? 'teal' : ''}`}>
-                  {selectedDayProgress.percent}% done
-                </span>
+            <div className="cal-footer-bar">
+              <div className="cal-summary-left">
+                <strong>{activeDayPlan.label}</strong>
+                <span>{fmtDate(selectedDate)}</span>
+                <span>· {selectedDayProgress.percent}% done</span>
                 <button
                   type="button"
-                  className="small-btn"
+                  className="text-link"
                   onClick={() =>
                     plannerTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
                   }
                 >
                   ↑ Routine
+                </button>
+              </div>
+              <div className="cal-footer-controls">
+                <div className="cal-mode-toggle" role="tablist" aria-label="Calendar view">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={calendarMode === 'week'}
+                    className={`cal-mode-btn ${calendarMode === 'week' ? 'active' : ''}`}
+                    onClick={() => {
+                      setCalendarMode('week');
+                      setCalendarAnchor(selectedDate);
+                    }}
+                  >
+                    Week
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={calendarMode === 'month'}
+                    className={`cal-mode-btn ${calendarMode === 'month' ? 'active' : ''}`}
+                    onClick={() => {
+                      setCalendarMode('month');
+                      setCalendarAnchor(selectedDate);
+                    }}
+                  >
+                    Month
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="cal-today-btn"
+                  onClick={() => {
+                    setSelectedDate(today);
+                    setCalendarAnchor(today);
+                  }}
+                >
+                  Today
                 </button>
               </div>
             </div>
