@@ -132,6 +132,21 @@ const dayDiff = (date: string): number => {
   return Math.max(0, Math.ceil((b.getTime() - a.getTime()) / 86400000));
 };
 
+const parseTimeToMinutes = (timeStr?: string): number | null => {
+  if (!timeStr) return null;
+  const m = timeStr.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const mins = Number(m[2]);
+  const mer = m[3].toUpperCase();
+  if (mer === 'AM') {
+    if (h === 12) h = 0;
+  } else if (h !== 12) {
+    h += 12;
+  }
+  return h * 60 + mins;
+};
+
 const DAY_INDEX_MAP: DayKey[] = [
   'sunday',
   'monday',
@@ -652,6 +667,87 @@ export default function App() {
   const weekDates = useMemo(() => getWeekDates(calendarAnchor), [calendarAnchor]);
   const monthGridDates = useMemo(() => getMonthGridDates(calendarAnchor), [calendarAnchor]);
 
+  const [nowMinutes, setNowMinutes] = useState<number>(() => {
+    const d = new Date();
+    return d.getHours() * 60 + d.getMinutes();
+  });
+  const [earlierExpanded, setEarlierExpanded] = useState(true);
+
+  useEffect(() => {
+    const syncClock = () => {
+      const d = new Date();
+      setNowMinutes(d.getHours() * 60 + d.getMinutes());
+    };
+    const id = window.setInterval(syncClock, 30000);
+    window.addEventListener('focus', syncClock);
+    document.addEventListener('visibilitychange', syncClock);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('focus', syncClock);
+      document.removeEventListener('visibilitychange', syncClock);
+    };
+  }, []);
+
+  const todayOverviewSlots = useMemo(() => {
+    const nonBreak = todayDayPlan.slots.filter((s) => s.category !== 'break');
+    const upcoming: { slot: RoutineSlot; isNow: boolean }[] = [];
+    for (const slot of nonBreak) {
+      const startMin = parseTimeToMinutes(slot.start) ?? 0;
+      const rawEnd = parseTimeToMinutes(slot.end);
+      const effectiveEndMin =
+        rawEnd === null ? startMin + 30 : rawEnd <= startMin ? 1440 : rawEnd;
+      if (effectiveEndMin > nowMinutes) {
+        upcoming.push({
+          slot,
+          isNow: nowMinutes >= startMin && nowMinutes < effectiveEndMin,
+        });
+      }
+    }
+    return upcoming.slice(0, 5);
+  }, [todayDayPlan.slots, nowMinutes]);
+
+  const { activeAndUpcomingSlots, earlierSlots } = useMemo(() => {
+    if (selectedDate !== today) {
+      return {
+        activeAndUpcomingSlots: activeDayPlan.slots.map((slot) => ({
+          slot,
+          status: undefined as 'now' | 'next' | undefined,
+        })),
+        earlierSlots: [] as RoutineSlot[],
+      };
+    }
+
+    const upcoming: { slot: RoutineSlot; status?: 'now' | 'next' }[] = [];
+    const earlier: RoutineSlot[] = [];
+    let hasCurrentNow = false;
+
+    for (const slot of activeDayPlan.slots) {
+      const startMin = parseTimeToMinutes(slot.start) ?? 0;
+      const rawEnd = parseTimeToMinutes(slot.end);
+      const effectiveEndMin =
+        rawEnd === null ? startMin + 30 : rawEnd <= startMin ? 1440 : rawEnd;
+
+      if (effectiveEndMin <= nowMinutes) {
+        earlier.push(slot);
+      } else {
+        const isNow = nowMinutes >= startMin && nowMinutes < effectiveEndMin;
+        if (isNow) hasCurrentNow = true;
+        upcoming.push({ slot, status: isNow ? 'now' : undefined });
+      }
+    }
+
+    if (!hasCurrentNow && upcoming.length > 0) {
+      upcoming[0] = { ...upcoming[0], status: 'next' };
+    }
+
+    return { activeAndUpcomingSlots: upcoming, earlierSlots: earlier };
+  }, [activeDayPlan.slots, selectedDate, today, nowMinutes]);
+
+  const earlierMissedCount = useMemo(
+    () => earlierSlots.filter((s) => !selectedDayChecks[s.id]).length,
+    [earlierSlots, selectedDayChecks]
+  );
+
   // Focus timer state
   const [durationSec, setDurationSec] = useState(25 * 60);
   const [remainingSec, setRemainingSec] = useState(25 * 60);
@@ -953,11 +1049,15 @@ export default function App() {
     slot: RoutineSlot,
     dateISO: string,
     dayKey: DayKey,
-    checks: Record<string, boolean>
+    checks: Record<string, boolean>,
+    statusBadge?: 'now' | 'next' | 'missed'
   ) => {
     const done = Boolean(checks[slot.id]);
     return (
-      <div key={slot.id} className={`timeline-row ${done ? 'done' : ''}`}>
+      <div
+        key={slot.id}
+        className={`timeline-row ${done ? 'done' : ''} ${statusBadge === 'now' ? 'is-now' : ''}`}
+      >
         <button
           type="button"
           className={`check-circle ${done ? 'checked' : ''}`}
@@ -977,6 +1077,9 @@ export default function App() {
           <div className="slot-title">{slot.title}</div>
           <div className="slot-meta">{slot.meta}</div>
         </div>
+        {statusBadge === 'now' && <span className="tag teal">Now</span>}
+        {statusBadge === 'next' && <span className="tag">Next</span>}
+        {statusBadge === 'missed' && !done && <span className="tag amber">Missed</span>}
       </div>
     );
   };
@@ -1151,10 +1254,8 @@ export default function App() {
                 </button>
               </div>
               <div className="task-list">
-                {todayDayPlan.slots
-                  .filter((s) => s.category !== 'break')
-                  .slice(0, 5)
-                  .map((slot) => {
+                {todayOverviewSlots.length > 0 ? (
+                  todayOverviewSlots.map(({ slot, isNow }) => {
                     const done = Boolean(todayChecks[slot.id]);
                     return (
                       <div key={slot.id} className={`task ${done ? 'done' : ''}`}>
@@ -1171,12 +1272,17 @@ export default function App() {
                             {slot.end ? ` – ${slot.end}` : ''} · {slot.meta}
                           </div>
                         </div>
-                        <span className={`tag ${done ? 'teal' : ''}`}>
-                          {done ? 'Done' : 'Planned'}
+                        <span className={`tag ${done || isNow ? 'teal' : ''}`}>
+                          {done ? 'Done' : isNow ? 'Now' : 'Planned'}
                         </span>
                       </div>
                     );
-                  })}
+                  })
+                ) : (
+                  <div className="empty">
+                    No remaining blocks for today. Open Manage plan to review earlier tasks.
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1301,11 +1407,51 @@ export default function App() {
             )}
 
             <div className="timeline-list">
-              {activeDayPlan.slots.map((slot) =>
-                renderSlotRow(slot, selectedDate, activeDayKey, selectedDayChecks)
+              {activeAndUpcomingSlots.length > 0 ? (
+                activeAndUpcomingSlots.map(({ slot, status }) =>
+                  renderSlotRow(slot, selectedDate, activeDayKey, selectedDayChecks, status)
+                )
+              ) : (
+                <div className="empty">
+                  All scheduled blocks for today have passed. Check earlier blocks below.
+                </div>
               )}
             </div>
           </div>
+
+          {selectedDate === today && earlierSlots.length > 0 && (
+            <div className="card mt-16">
+              <div className="card-head" style={{ marginBottom: earlierExpanded ? '12px' : 0 }}>
+                <div>
+                  <div className="card-title">Earlier today</div>
+                  <div className="card-sub">
+                    Past time slots kept here · tap the circle anytime to mark done
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  {earlierMissedCount > 0 ? (
+                    <span className="tag amber">{earlierMissedCount} missed</span>
+                  ) : (
+                    <span className="tag teal">All done</span>
+                  )}
+                  <button
+                    type="button"
+                    className="small-btn"
+                    onClick={() => setEarlierExpanded((prev) => !prev)}
+                  >
+                    {earlierExpanded ? 'Hide' : `Show (${earlierSlots.length})`}
+                  </button>
+                </div>
+              </div>
+              {earlierExpanded && (
+                <div className="timeline-list">
+                  {earlierSlots.map((slot) =>
+                    renderSlotRow(slot, selectedDate, activeDayKey, selectedDayChecks, 'missed')
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="mt-16">
             <button

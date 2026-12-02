@@ -926,6 +926,16 @@ a {
   opacity: 0.56;
 }
 
+.timeline-row.is-now {
+  background: rgba(56, 214, 178, 0.06);
+  border-radius: 13px;
+  padding-left: 10px;
+  padding-right: 10px;
+  margin-left: -8px;
+  margin-right: -8px;
+  box-shadow: inset 2px 0 0 var(--teal);
+}
+
 .check-circle {
   width: 24px;
   height: 24px;
