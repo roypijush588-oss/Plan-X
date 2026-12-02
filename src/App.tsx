@@ -57,6 +57,17 @@ interface AppState {
   sessions: FocusSession[];
   routineChecks: Record<string, Record<string, boolean>>;
   reminderTime: string;
+  examChecklist?: Record<string, boolean>;
+}
+
+interface StoredTimerState {
+  durationSec: number;
+  remainingSec: number;
+  timerRunning: boolean;
+  timerActive: boolean;
+  endAt: number | null;
+  focusSubject: string;
+  focusTopic: string;
 }
 
 interface BeforeInstallPromptEvent extends Event {
@@ -65,6 +76,7 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 const STORAGE_KEY = 'madhyamik-focus-v1';
+const TIMER_STORAGE_KEY = 'madhyamik-focus-timer-v1';
 
 const SUBJECT_PROGRESS_LIST = [
   'History',
@@ -229,6 +241,10 @@ const loadInitialState = (): AppState => {
             ? saved.routineChecks
             : {},
         reminderTime: typeof saved.reminderTime === 'string' ? saved.reminderTime : '19:00',
+        examChecklist:
+          saved.examChecklist && typeof saved.examChecklist === 'object'
+            ? saved.examChecklist
+            : {},
       };
     }
   } catch {
@@ -239,7 +255,103 @@ const loadInitialState = (): AppState => {
     sessions: [],
     routineChecks: {},
     reminderTime: '19:00',
+    examChecklist: {},
   };
+};
+
+interface InitialTimerResolved {
+  durationSec: number;
+  remainingSec: number;
+  timerRunning: boolean;
+  timerActive: boolean;
+  endAt: number | null;
+  focusSubject: string;
+  focusTopic: string;
+  expiredSession: { mins: number; subject: string; topic: string } | null;
+}
+
+const loadInitialTimerSnapshot = (): InitialTimerResolved => {
+  const fallback: InitialTimerResolved = {
+    durationSec: 25 * 60,
+    remainingSec: 25 * 60,
+    timerRunning: false,
+    timerActive: false,
+    endAt: null,
+    focusSubject: 'History',
+    focusTopic: '',
+    expiredSession: null,
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem(TIMER_STORAGE_KEY) || 'null') as
+      | Partial<StoredTimerState>
+      | null;
+    if (!saved || typeof saved.durationSec !== 'number' || saved.durationSec <= 0) {
+      return fallback;
+    }
+    const durationSec = Math.min(99 * 3600 + 59 * 60 + 59, Math.max(1, saved.durationSec));
+    const focusSubject = typeof saved.focusSubject === 'string' ? saved.focusSubject : 'History';
+    const focusTopic = typeof saved.focusTopic === 'string' ? saved.focusTopic : '';
+
+    if (saved.timerRunning && typeof saved.endAt === 'number') {
+      const secsLeft = Math.ceil((saved.endAt - Date.now()) / 1000);
+      if (secsLeft > 0) {
+        return {
+          durationSec,
+          remainingSec: secsLeft,
+          timerRunning: true,
+          timerActive: true,
+          endAt: saved.endAt,
+          focusSubject,
+          focusTopic,
+          expiredSession: null,
+        };
+      }
+      return {
+        durationSec,
+        remainingSec: 0,
+        timerRunning: false,
+        timerActive: true,
+        endAt: null,
+        focusSubject,
+        focusTopic,
+        expiredSession: {
+          mins: Math.max(1, Math.round(durationSec / 60)),
+          subject: focusSubject,
+          topic: focusTopic.trim(),
+        },
+      };
+    }
+
+    if (saved.timerActive) {
+      const remainingSec =
+        typeof saved.remainingSec === 'number'
+          ? Math.max(0, Math.min(durationSec, saved.remainingSec))
+          : durationSec;
+      return {
+        durationSec,
+        remainingSec,
+        timerRunning: false,
+        timerActive: true,
+        endAt: null,
+        focusSubject,
+        focusTopic,
+        expiredSession: null,
+      };
+    }
+
+    return {
+      durationSec,
+      remainingSec: durationSec,
+      timerRunning: false,
+      timerActive: false,
+      endAt: null,
+      focusSubject,
+      focusTopic,
+      expiredSession: null,
+    };
+  } catch {
+    return fallback;
+  }
 };
 
 function BrandLogo() {
@@ -410,10 +522,12 @@ function WeekBars({ sessions }: { sessions: FocusSession[] }) {
 function TaskItemRow({
   task,
   onToggle,
+  onEdit,
   onDelete,
 }: {
   task: StudyTask;
   onToggle: (id: number, done: boolean) => void;
+  onEdit: (task: StudyTask) => void;
   onDelete: (id: number) => void;
 }) {
   return (
@@ -436,8 +550,18 @@ function TaskItemRow({
       <button
         type="button"
         className="text-link"
+        onClick={() => onEdit(task)}
+        title="Edit task"
+        aria-label={`Edit ${task.title}`}
+      >
+        ✎
+      </button>
+      <button
+        type="button"
+        className="text-link"
         onClick={() => onDelete(task.id)}
         title="Delete task"
+        aria-label={`Delete ${task.title}`}
       >
         ✕
       </button>
@@ -474,21 +598,58 @@ export default function App() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   }, [state]);
 
-  // Clear any previously cached service worker so updates apply immediately
+  // Connectivity state
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+
   useEffect(() => {
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker
-        .getRegistrations()
-        .then((regs) => Promise.all(regs.map((r) => r.unregister())))
-        .catch(() => {});
-    }
-    if ('caches' in window) {
-      caches
-        .keys()
-        .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
-        .catch(() => {});
-    }
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
   }, []);
+
+  // Register offline-first service worker safely
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    let active = true;
+
+    const registerSW = async () => {
+      try {
+        const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+        if (!active) return;
+        reg.addEventListener('updatefound', () => {
+          const worker = reg.installing;
+          if (!worker) return;
+          worker.addEventListener('statechange', () => {
+            if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+              showToast('Updated offline cache is ready');
+            }
+          });
+        });
+      } catch {
+        // Ignore service worker registration errors on restricted environments
+      }
+    };
+
+    if (document.readyState === 'complete') {
+      registerSW();
+      return () => {
+        active = false;
+      };
+    }
+
+    window.addEventListener('load', registerSW, { once: true });
+    return () => {
+      active = false;
+      window.removeEventListener('load', registerSW);
+    };
+  }, [showToast]);
 
   // Install prompt
   const installPromptRef = useRef<BeforeInstallPromptEvent | null>(null);
@@ -575,12 +736,52 @@ export default function App() {
   const [taskTitle, setTaskTitle] = useState('');
   const [taskDuration, setTaskDuration] = useState(25);
   const [taskFilter, setTaskFilter] = useState<TaskFilter>('all');
+  const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
   const [addTaskModalOpen, setAddTaskModalOpen] = useState(false);
 
-  const handleAddTask = (e: React.FormEvent) => {
+  const openAddTaskModal = () => {
+    setEditingTaskId(null);
+    setTaskDate(selectedDate);
+    setTaskSubject('History');
+    setTaskTitle('');
+    setTaskDuration(25);
+    setAddTaskModalOpen(true);
+  };
+
+  const openEditTaskModal = (task: StudyTask) => {
+    setEditingTaskId(task.id);
+    setTaskDate(task.date);
+    setTaskSubject(task.subject);
+    setTaskTitle(task.title);
+    setTaskDuration(task.duration);
+    setAddTaskModalOpen(true);
+  };
+
+  const handleSaveTask = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = taskTitle.trim();
     if (!trimmed) return;
+    if (editingTaskId !== null) {
+      setState((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) =>
+          t.id === editingTaskId
+            ? {
+                ...t,
+                date: taskDate,
+                subject: taskSubject,
+                title: trimmed,
+                duration: taskDuration,
+              }
+            : t
+        ),
+      }));
+      setEditingTaskId(null);
+      setTaskTitle('');
+      setAddTaskModalOpen(false);
+      showToast('Task updated');
+      return;
+    }
     setState((prev) => ({
       ...prev,
       tasks: [
@@ -748,22 +949,29 @@ export default function App() {
     [earlierSlots, selectedDayChecks]
   );
 
-  // Focus timer state
-  const [durationSec, setDurationSec] = useState(25 * 60);
-  const [remainingSec, setRemainingSec] = useState(25 * 60);
-  const [timerRunning, setTimerRunning] = useState(false);
-  const [timerActive, setTimerActive] = useState(false);
-  const [timerAlarmActive, setTimerAlarmActive] = useState(false);
+  // Focus timer state (persisted across page refreshes via stored endAt)
+  const initialTimerRef = useRef<InitialTimerResolved | null>(null);
+  if (initialTimerRef.current === null) {
+    initialTimerRef.current = loadInitialTimerSnapshot();
+  }
+  const initTimer = initialTimerRef.current;
+
+  const [durationSec, setDurationSec] = useState(initTimer.durationSec);
+  const [remainingSec, setRemainingSec] = useState(initTimer.remainingSec);
+  const [timerRunning, setTimerRunning] = useState(initTimer.timerRunning);
+  const [timerActive, setTimerActive] = useState(initTimer.timerActive);
+  const [timerAlarmActive, setTimerAlarmActive] = useState(Boolean(initTimer.expiredSession));
   const [completedSessionInfo, setCompletedSessionInfo] = useState<{
     mins: number;
     subject: string;
     topic: string;
-  } | null>(null);
-  const [focusSubject, setFocusSubject] = useState('History');
-  const [focusTopic, setFocusTopic] = useState('');
+  } | null>(initTimer.expiredSession);
+  const [focusSubject, setFocusSubject] = useState(initTimer.focusSubject);
+  const [focusTopic, setFocusTopic] = useState(initTimer.focusTopic);
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const endAtRef = useRef<number | null>(null);
-  const completedRef = useRef(false);
+  const endAtRef = useRef<number | null>(initTimer.endAt);
+  const completedRef = useRef(Boolean(initTimer.expiredSession));
+  const pendingExpiredRef = useRef(initTimer.expiredSession);
 
   const unlockAudio = useCallback(() => {
     try {
@@ -860,6 +1068,45 @@ export default function App() {
     };
   }, [timerAlarmActive, playTimerCompleteSound, triggerTimerVibration]);
 
+  // Record session once if timer expired during a page refresh
+  useEffect(() => {
+    const expired = pendingExpiredRef.current;
+    if (!expired) return;
+    pendingExpiredRef.current = null;
+    setState((s) => ({
+      ...s,
+      sessions: [
+        ...s.sessions,
+        {
+          date: todayISO(),
+          minutes: expired.mins,
+          subject: expired.subject,
+          topic: expired.topic,
+          at: new Date().toISOString(),
+        },
+      ],
+    }));
+    showToast('Focus session saved');
+  }, [showToast]);
+
+  // Persist focus timer state locally so active countdowns survive refresh
+  useEffect(() => {
+    try {
+      const payload: StoredTimerState = {
+        durationSec,
+        remainingSec,
+        timerRunning,
+        timerActive,
+        endAt: timerRunning ? endAtRef.current : null,
+        focusSubject,
+        focusTopic,
+      };
+      localStorage.setItem(TIMER_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [durationSec, remainingSec, timerRunning, timerActive, focusSubject, focusTopic]);
+
   const remainingSecRef = useRef(remainingSec);
   remainingSecRef.current = remainingSec;
 
@@ -868,7 +1115,8 @@ export default function App() {
     if (!endAtRef.current) {
       endAtRef.current = Date.now() + remainingSecRef.current * 1000;
     }
-    const id = window.setInterval(() => {
+
+    const tick = () => {
       if (!endAtRef.current) return;
       const secsLeft = Math.max(0, Math.ceil((endAtRef.current - Date.now()) / 1000));
       setRemainingSec(secsLeft);
@@ -904,8 +1152,17 @@ export default function App() {
           });
         }
       }
-    }, 250);
-    return () => window.clearInterval(id);
+    };
+
+    tick();
+    const id = window.setInterval(tick, 250);
+    window.addEventListener('focus', tick);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('focus', tick);
+      document.removeEventListener('visibilitychange', tick);
+    };
   }, [timerRunning, durationSec, focusSubject, focusTopic, showToast]);
 
   const handleTimerStartPause = () => {
@@ -1038,9 +1295,27 @@ export default function App() {
       sessions: [],
       routineChecks: {},
       reminderTime: '19:00',
+      examChecklist: {},
     });
     setConfirmClearOpen(false);
     showToast('Local data cleared');
+  };
+
+  const toggleExamChecklistItem = (item: string, checked: boolean) => {
+    setState((prev) => ({
+      ...prev,
+      examChecklist: {
+        ...(prev.examChecklist || {}),
+        [item]: checked,
+      },
+    }));
+  };
+
+  const handleExternalLinkClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (!isOnline) {
+      e.preventDefault();
+      showToast('Internet connection is required to open external links');
+    }
   };
 
   const crumbLabel = `Workspace / ${activePage[0].toUpperCase() + activePage.slice(1)}`;
@@ -1150,9 +1425,9 @@ export default function App() {
               <span className="nav-ico">⚙</span>Settings
             </button>
           </nav>
-          <div className="offline-chip">
+          <div className={`offline-chip ${isOnline ? 'online' : 'offline'}`}>
             <span className="dot" />
-            <span>Offline-ready · Data on this device</span>
+            <span>{isOnline ? 'Online · Offline-ready' : 'Offline · Saved locally'}</span>
           </div>
         </div>
       </aside>
@@ -1168,6 +1443,19 @@ export default function App() {
           </div>
           <div className="crumb">{crumbLabel}</div>
           <div className="top-actions">
+            <span
+              className={`conn-pill ${isOnline ? 'online' : 'offline'}`}
+              role="status"
+              aria-live="polite"
+              title={
+                isOnline
+                  ? 'Connected to the internet'
+                  : 'Offline mode — your study data is saved locally on this device'
+              }
+            >
+              <span className="conn-dot" />
+              {isOnline ? 'Online' : 'Offline'}
+            </span>
             <span className="today-pill">{todayPillText}</span>
             <button
               type="button"
@@ -1313,6 +1601,7 @@ export default function App() {
                     href="https://wbbse.wb.gov.in/"
                     target="_blank"
                     rel="noreferrer"
+                    onClick={handleExternalLinkClick}
                   >
                     WBBSE website ↗
                   </a>
@@ -1454,14 +1743,7 @@ export default function App() {
           )}
 
           <div className="mt-16">
-            <button
-              type="button"
-              className="primary-btn"
-              onClick={() => {
-                setTaskDate(selectedDate);
-                setAddTaskModalOpen(true);
-              }}
-            >
+            <button type="button" className="primary-btn" onClick={openAddTaskModal}>
               ＋ Add an extra study task
             </button>
           </div>
@@ -1471,7 +1753,9 @@ export default function App() {
               <div className="card-head">
                 <div>
                   <div className="card-title">Your extra saved tasks</div>
-                  <div className="card-sub">Mark tasks complete or remove them when your plan changes.</div>
+                  <div className="card-sub">
+                    Mark tasks complete, edit details or remove them when your plan changes.
+                  </div>
                 </div>
                 <select
                   className="task-filter-select"
@@ -1488,7 +1772,13 @@ export default function App() {
               <div className="task-list">
                 {filteredTasks.length ? (
                   filteredTasks.map((t) => (
-                    <TaskItemRow key={t.id} task={t} onToggle={toggleTask} onDelete={deleteTask} />
+                    <TaskItemRow
+                      key={t.id}
+                      task={t}
+                      onToggle={toggleTask}
+                      onEdit={openEditTaskModal}
+                      onDelete={deleteTask}
+                    />
                   ))
                 ) : (
                   <div className="empty">No matching tasks in this filter.</div>
@@ -1698,7 +1988,7 @@ export default function App() {
               ))}
             </div>
             <div className="notice mt-14">
-              The original programme states 10:45 AM–2:00 PM, with 10:45–11:00 AM for reading. Confirm the time and any later changes with the latest WBBSE notice and your school.
+              The original programme states 10:45 AM–2:00 PM, with 10:45–11:00 AM for reading. Exam dates stay saved offline; external PDF and website links require an internet connection.
             </div>
             <div className="update-actions">
               <a
@@ -1706,16 +1996,18 @@ export default function App() {
                 href="https://drive.google.com/file/d/1Yr2KdB_zk2n4I9hR1E-vCLY57au27GKk/view?usp=sharing"
                 target="_blank"
                 rel="noreferrer"
+                onClick={handleExternalLinkClick}
               >
-                Open revised programme PDF ↗
+                Open revised programme PDF ↗ (Requires internet)
               </a>
               <a
                 className="small-btn"
                 href="https://wbbse.wb.gov.in/"
                 target="_blank"
                 rel="noreferrer"
+                onClick={handleExternalLinkClick}
               >
-                Official WBBSE site ↗
+                Official WBBSE site ↗ (Requires internet)
               </a>
             </div>
           </div>
@@ -1724,31 +2016,39 @@ export default function App() {
             <div className="card">
               <div className="card-title">Exam-day checklist</div>
               <div className="card-sub mb-12">
-                A simple checklist you can review before each paper.
+                A simple checklist saved locally on your device before each paper.
               </div>
               <div className="task-list">
-                {EXAM_CHECKLIST_ITEMS.map((item) => (
-                  <label className="task" key={item}>
-                    <input type="checkbox" />
-                    <span className="task-main">
-                      <span className="task-name">{item}</span>
-                    </span>
-                  </label>
-                ))}
+                {EXAM_CHECKLIST_ITEMS.map((item) => {
+                  const checked = Boolean(state.examChecklist?.[item]);
+                  return (
+                    <label className={`task ${checked ? 'done' : ''}`} key={item}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => toggleExamChecklistItem(item, e.target.checked)}
+                      />
+                      <span className="task-main">
+                        <span className="task-name">{item}</span>
+                      </span>
+                    </label>
+                  );
+                })}
               </div>
             </div>
             <div className="card">
               <div className="card-title">Routine source</div>
               <p className="card-sub routine-source-copy">
-                The revised dates are listed in the WBBSE President&apos;s Memo No. 16/Pres/26 dated 02.11.2026. The official board website remains the primary place to check for later corrections.
+                The revised dates are listed in the WBBSE President&apos;s Memo No. 16/Pres/26 dated 02.11.2026. The official board website requires internet to check for later corrections.
               </p>
               <a
                 className="small-btn"
                 href="https://wbbse.wb.gov.in/"
                 target="_blank"
                 rel="noreferrer"
+                onClick={handleExternalLinkClick}
               >
-                Visit WBBSE ↗
+                Visit WBBSE ↗ (Requires internet)
               </a>
             </div>
           </div>
@@ -1857,7 +2157,9 @@ export default function App() {
                   </button>
                 )}
               </div>
-              <div className="focus-note">Keep this tab open while the timer is running.</div>
+              <div className="focus-note">
+                Keep this app open while the timer is running. Alarms cannot reliably run if the app is completely closed.
+              </div>
             </div>
 
             <div className="card">
@@ -1996,8 +2298,9 @@ export default function App() {
                   href="https://drive.google.com/file/d/1Yr2KdB_zk2n4I9hR1E-vCLY57au27GKk/view?usp=sharing"
                   target="_blank"
                   rel="noreferrer"
+                  onClick={handleExternalLinkClick}
                 >
-                  Revised routine PDF ↗
+                  Revised routine PDF ↗ (Requires internet)
                 </a>
               </div>
             </div>
@@ -2019,19 +2322,25 @@ export default function App() {
             </div>
 
             <div className="notice">
-              Sources:{' '}
-              <a href="https://wbbse.wb.gov.in/" target="_blank" rel="noreferrer">
-                WBBSE official website
+              Saved updates above work offline. Sources (require internet):{' '}
+              <a
+                href="https://wbbse.wb.gov.in/"
+                target="_blank"
+                rel="noreferrer"
+                onClick={handleExternalLinkClick}
+              >
+                WBBSE official website ↗
               </a>{' '}
-              and the reproduced notice page at{' '}
+              and{' '}
               <a
                 href="https://www.wbhmnews.com/2026/05/madhyamik-programme-2027.html?m=1"
                 target="_blank"
                 rel="noreferrer"
+                onClick={handleExternalLinkClick}
               >
-                Paschimbanga HM News
+                Paschimbanga HM News ↗
               </a>
-              . Update checked: 1 December 2026. This page does not automatically fetch new board notices.
+              . Saved snapshot: 1 December 2026. This page does not automatically fetch live board notices.
             </div>
           </div>
         </section>
@@ -2171,17 +2480,22 @@ export default function App() {
           role="dialog"
           aria-modal="true"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setAddTaskModalOpen(false);
+            if (e.target === e.currentTarget) {
+              setEditingTaskId(null);
+              setAddTaskModalOpen(false);
+            }
           }}
         >
           <div className="confirm-modal" style={{ maxWidth: '460px' }}>
             <div className="card-head" style={{ marginBottom: '12px' }}>
               <div>
-                <div className="card-title">Add an extra study task</div>
+                <div className="card-title">
+                  {editingTaskId !== null ? 'Edit study task' : 'Add an extra study task'}
+                </div>
                 <div className="card-sub">Choose a date, subject and a clear target.</div>
               </div>
             </div>
-            <form onSubmit={handleAddTask}>
+            <form onSubmit={handleSaveTask}>
               <div className="form-row">
                 <div className="field">
                   <label htmlFor="taskDate">DATE</label>
@@ -2226,21 +2540,26 @@ export default function App() {
                   value={taskDuration}
                   onChange={(e) => setTaskDuration(Number(e.target.value))}
                 >
+                  <option value={15}>15 minutes</option>
                   <option value={25}>25 minutes</option>
                   <option value={30}>30 minutes</option>
                   <option value={45}>45 minutes</option>
                   <option value={60}>60 minutes</option>
                   <option value={90}>90 minutes</option>
+                  <option value={120}>120 minutes</option>
                 </select>
               </div>
               <div className="update-actions mt-16">
                 <button className="primary-btn" type="submit">
-                  ＋ Add to plan
+                  {editingTaskId !== null ? 'Save changes' : '＋ Add to plan'}
                 </button>
                 <button
                   type="button"
                   className="secondary-btn"
-                  onClick={() => setAddTaskModalOpen(false)}
+                  onClick={() => {
+                    setEditingTaskId(null);
+                    setAddTaskModalOpen(false);
+                  }}
                 >
                   Cancel
                 </button>
