@@ -5,7 +5,6 @@ type PageId =
   | 'planner'
   | 'routine'
   | 'timer'
-  | 'practice'
   | 'analytics'
   | 'updates'
   | 'settings';
@@ -29,16 +28,9 @@ interface FocusSession {
   at: string;
 }
 
-interface QuizAttempt {
-  score: number;
-  total: number;
-  date: string;
-}
-
 interface AppState {
   tasks: StudyTask[];
   sessions: FocusSession[];
-  quizAttempts: QuizAttempt[];
   reminderTime: string;
 }
 
@@ -46,14 +38,6 @@ interface ExamItem {
   date: string;
   day: string;
   subject: string;
-}
-
-interface QuizQuestion {
-  subject: string;
-  q: string;
-  opts: string[];
-  a: number;
-  why: string;
 }
 
 interface BeforeInstallPromptEvent extends Event {
@@ -72,44 +56,6 @@ const EXAMS: ExamItem[] = [
   { date: '2027-03-13', day: 'Saturday', subject: 'Physical Science' },
   { date: '2027-03-15', day: 'Monday', subject: 'Life Science' },
   { date: '2027-03-16', day: 'Tuesday', subject: 'Optional Subjects' },
-];
-
-const QUESTIONS: QuizQuestion[] = [
-  {
-    subject: 'Mathematics',
-    q: 'The roots of x² − 5x + 6 = 0 are:',
-    opts: ['1 and 6', '2 and 3', '−2 and −3', '3 and 5'],
-    a: 1,
-    why: 'x² − 5x + 6 = (x − 2)(x − 3), so the roots are 2 and 3.',
-  },
-  {
-    subject: 'Physical Science',
-    q: 'What is the SI unit of electric current?',
-    opts: ['Volt', 'Ohm', 'Ampere', 'Watt'],
-    a: 2,
-    why: 'Electric current is measured in ampere (A), the SI base unit for current.',
-  },
-  {
-    subject: 'Life Science',
-    q: 'Photosynthesis mainly takes place in which cell organelle?',
-    opts: ['Mitochondrion', 'Chloroplast', 'Nucleus', 'Ribosome'],
-    a: 1,
-    why: 'Chloroplasts contain chlorophyll and are the main site of photosynthesis in green plant cells.',
-  },
-  {
-    subject: 'History',
-    q: 'Who was the Viceroy of India when the Partition of Bengal took place in 1905?',
-    opts: ['Lord Curzon', 'Lord Ripon', 'Lord Dalhousie', 'Lord Mountbatten'],
-    a: 0,
-    why: 'The Partition of Bengal in 1905 was carried out during the viceroyalty of Lord Curzon.',
-  },
-  {
-    subject: 'English',
-    q: 'Choose the correct verb: “She ___ to school every day.”',
-    opts: ['go', 'goes', 'going', 'gone'],
-    a: 1,
-    why: '“She” is third-person singular, so the simple present form is “goes”.',
-  },
 ];
 
 const SUBJECT_PROGRESS_LIST = [
@@ -194,7 +140,6 @@ const loadInitialState = (): AppState => {
       return {
         tasks: saved.tasks,
         sessions: Array.isArray(saved.sessions) ? saved.sessions : [],
-        quizAttempts: Array.isArray(saved.quizAttempts) ? saved.quizAttempts : [],
         reminderTime: typeof saved.reminderTime === 'string' ? saved.reminderTime : '19:00',
       };
     }
@@ -204,7 +149,6 @@ const loadInitialState = (): AppState => {
   return {
     tasks: getDefaultTasks(),
     sessions: [],
-    quizAttempts: [],
     reminderTime: '19:00',
   };
 };
@@ -310,10 +254,19 @@ export default function App() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   }, [state]);
 
-  // Service worker
+  // Clear any previously cached service worker so updates apply immediately
   useEffect(() => {
-    if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+        .catch(() => {});
+    }
+    if ('caches' in window) {
+      caches
+        .keys()
+        .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+        .catch(() => {});
     }
   }, []);
 
@@ -505,44 +458,6 @@ export default function App() {
     setRemainingSec(secs);
   };
 
-  // Quiz state
-  const [qIndex, setQIndex] = useState(0);
-  const [score, setScore] = useState(0);
-  const [selectedOpt, setSelectedOpt] = useState<number | null>(null);
-  const [quizFinished, setQuizFinished] = useState(false);
-
-  const handleAnswerQuiz = (choice: number) => {
-    if (selectedOpt !== null || quizFinished) return;
-    setSelectedOpt(choice);
-    if (choice === QUESTIONS[qIndex].a) {
-      setScore((s) => s + 1);
-    }
-  };
-
-  const handleNextQuiz = () => {
-    if (selectedOpt === null || quizFinished) return;
-    if (qIndex < QUESTIONS.length - 1) {
-      setQIndex((i) => i + 1);
-      setSelectedOpt(null);
-    } else {
-      setQuizFinished(true);
-      setState((prev) => ({
-        ...prev,
-        quizAttempts: [
-          ...prev.quizAttempts,
-          { score, total: QUESTIONS.length, date: todayISO() },
-        ],
-      }));
-    }
-  };
-
-  const handleRestartQuiz = () => {
-    setQIndex(0);
-    setScore(0);
-    setSelectedOpt(null);
-    setQuizFinished(false);
-  };
-
   // Clear data confirmation modal
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
@@ -581,14 +496,6 @@ export default function App() {
     ? Math.round((doneCount / totalTasksCount) * 100)
     : 0;
 
-  const accuracy = state.quizAttempts.length
-    ? Math.round(
-        (state.quizAttempts.reduce((a, q) => a + q.score / q.total, 0) /
-          state.quizAttempts.length) *
-          100
-      )
-    : null;
-
   const todayTasks = state.tasks.filter((t) => t.date === today);
 
   const filteredTasks = useMemo(() => {
@@ -608,10 +515,6 @@ export default function App() {
       ? 'Session complete'
       : 'Ready to focus';
 
-  const currentQuestion = QUESTIONS[qIndex];
-  const quizPct = Math.round((score / QUESTIONS.length) * 100);
-  const quizBarWidth = quizFinished ? 100 : ((qIndex + 1) / QUESTIONS.length) * 100;
-
   const exportData = () => {
     const blob = new Blob([JSON.stringify(state, null, 2)], {
       type: 'application/json',
@@ -628,7 +531,6 @@ export default function App() {
     setState({
       tasks: [],
       sessions: [],
-      quizAttempts: [],
       reminderTime: '19:00',
     });
     setConfirmClearOpen(false);
@@ -676,13 +578,6 @@ export default function App() {
             onClick={() => navigate('timer')}
           >
             <span className="nav-ico">◷</span>Focus Timer
-          </button>
-          <button
-            type="button"
-            className={`nav-btn ${activePage === 'practice' ? 'active' : ''}`}
-            onClick={() => navigate('practice')}
-          >
-            <span className="nav-ico">✎</span>Practice Quiz
           </button>
           <button
             type="button"
@@ -747,7 +642,7 @@ export default function App() {
               <div className="eyebrow">Your exam journey · 2027</div>
               <h1>Make every study session count.</h1>
               <p>
-                Your personal space to plan chapters, stay consistent, practise exam-style questions and track your Madhyamik preparation.
+                Your personal space to plan chapters, stay consistent and track your Madhyamik preparation.
               </p>
             </div>
             <div className="hero-right">
@@ -778,10 +673,10 @@ export default function App() {
             </div>
             <div className="stat">
               <div className="stat-head">
-                Practice accuracy <span className="stat-icon">✎</span>
+                Today&apos;s focus <span className="stat-icon">◎</span>
               </div>
-              <div className="stat-value">{accuracy === null ? '—' : `${accuracy}%`}</div>
-              <div className="stat-note">Across completed quiz attempts</div>
+              <div className="stat-value">{minsText(todaysFocusMinutes)}</div>
+              <div className="stat-note">Completed timer sessions</div>
             </div>
             <div className="stat">
               <div className="stat-head">
@@ -877,8 +772,8 @@ export default function App() {
                 <button type="button" className="secondary-btn" onClick={() => navigate('timer')}>
                   ◷ Start focus
                 </button>
-                <button type="button" className="secondary-btn" onClick={() => navigate('practice')}>
-                  ✎ Take a quiz
+                <button type="button" className="secondary-btn" onClick={() => navigate('analytics')}>
+                  ▥ View progress
                 </button>
                 <button type="button" className="secondary-btn" onClick={() => navigate('planner')}>
                   ＋ Add task
@@ -1207,128 +1102,11 @@ export default function App() {
           </div>
         </section>
 
-        {/* Practice */}
-        <section className={`page ${activePage === 'practice' ? 'active' : ''}`}>
-          <div className="section-title">Practice Quiz</div>
-          <p className="section-desc">
-            A small starter set to test the quiz flow. These are sample questions, not an official WBBSE question bank.
-          </p>
-          <div className="grid two-col">
-            <div className="card">
-              <div className="card-head">
-                <div>
-                  <div className="card-title">
-                    {quizFinished ? 'Quiz complete' : `${currentQuestion.subject} · Starter question`}
-                  </div>
-                  <div className="card-sub">
-                    {quizFinished
-                      ? `${QUESTIONS.length} questions completed`
-                      : `Question ${qIndex + 1} of ${QUESTIONS.length}`}
-                  </div>
-                </div>
-                <span className="tag">Score: {score}</span>
-              </div>
-              <div className="progress-track quiz-track">
-                <div className="progress-fill" style={{ width: `${quizBarWidth}%` }} />
-              </div>
-
-              {quizFinished ? (
-                <>
-                  <div className="quiz-q">
-                    You scored {score} out of {QUESTIONS.length}.
-                  </div>
-                  <div className="quiz-options">
-                    <div className="notice">
-                      {quizPct >= 80
-                        ? 'Great work. Review the explanations and keep practising.'
-                        : quizPct >= 60
-                          ? 'Good attempt. Review the questions you missed.'
-                          : 'Use the explanations to revise the concepts, then try again.'}
-                      <br />
-                      <br />
-                      Accuracy: <b>{quizPct}%</b>
-                    </div>
-                  </div>
-                  <div className="quiz-feedback">Your result has been saved to Progress.</div>
-                </>
-              ) : (
-                <>
-                  <div className="quiz-q">{currentQuestion.q}</div>
-                  <div className="quiz-options">
-                    {currentQuestion.opts.map((opt, idx) => {
-                      let cls = 'quiz-option';
-                      if (selectedOpt !== null) {
-                        if (idx === currentQuestion.a) cls += ' correct';
-                        else if (idx === selectedOpt) cls += ' wrong';
-                      }
-                      return (
-                        <button
-                          key={opt}
-                          type="button"
-                          className={cls}
-                          disabled={selectedOpt !== null}
-                          onClick={() => handleAnswerQuiz(idx)}
-                        >
-                          {String.fromCharCode(65 + idx)}. {opt}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="quiz-feedback">
-                    {selectedOpt === null
-                      ? 'Choose the best answer.'
-                      : `${selectedOpt === currentQuestion.a ? 'Correct. ' : 'Not quite. '}${currentQuestion.why}`}
-                  </div>
-                </>
-              )}
-
-              <div className="update-actions mt-14">
-                <button
-                  type="button"
-                  className="primary-btn"
-                  disabled={selectedOpt === null || quizFinished}
-                  onClick={handleNextQuiz}
-                >
-                  {quizFinished
-                    ? 'Finished'
-                    : qIndex === QUESTIONS.length - 1
-                      ? 'See result →'
-                      : 'Next question →'}
-                </button>
-                <button type="button" className="secondary-btn" onClick={handleRestartQuiz}>
-                  Restart quiz
-                </button>
-              </div>
-            </div>
-
-            <div className="card">
-              <div className="card-title">How practice works</div>
-              <div className="progress-list mt-15">
-                <div>
-                  <div className="task-name">1. Read carefully</div>
-                  <div className="task-meta">Take your time with each question.</div>
-                </div>
-                <div>
-                  <div className="task-name">2. Choose one answer</div>
-                  <div className="task-meta">You will see a short explanation after answering.</div>
-                </div>
-                <div>
-                  <div className="task-name">3. Review your result</div>
-                  <div className="task-meta">Your score is saved in local progress.</div>
-                </div>
-              </div>
-              <div className="notice mt-18">
-                To make a full exam-grade question bank, add questions from your WBBSE textbook or verified school materials. The sample set here is only a demonstration.
-              </div>
-            </div>
-          </div>
-        </section>
-
         {/* Analytics */}
         <section className={`page ${activePage === 'analytics' ? 'active' : ''}`}>
           <div className="section-title">Your Progress</div>
           <p className="section-desc">
-            A local snapshot of your study consistency and practice activity.
+            A local snapshot of your study consistency and task progress.
           </p>
           <div className="grid stats">
             <div className="stat">
@@ -1340,6 +1118,13 @@ export default function App() {
             </div>
             <div className="stat">
               <div className="stat-head">
+                This week&apos;s focus <span className="stat-icon">◎</span>
+              </div>
+              <div className="stat-value">{minsText(weekMinutes)}</div>
+              <div className="stat-note">Last 7 days</div>
+            </div>
+            <div className="stat">
+              <div className="stat-head">
                 Completed tasks <span className="stat-icon">✓</span>
               </div>
               <div className="stat-value">{doneCount}</div>
@@ -1347,17 +1132,12 @@ export default function App() {
             </div>
             <div className="stat">
               <div className="stat-head">
-                Quiz attempts <span className="stat-icon">✎</span>
+                Completion rate <span className="stat-icon">▦</span>
               </div>
-              <div className="stat-value">{state.quizAttempts.length}</div>
-              <div className="stat-note">Completed starter quizzes</div>
-            </div>
-            <div className="stat">
-              <div className="stat-head">
-                Average accuracy <span className="stat-icon">◎</span>
+              <div className="stat-value">{completionRate}%</div>
+              <div className="stat-note">
+                {doneCount} of {totalTasksCount} planned tasks
               </div>
-              <div className="stat-value">{accuracy === null ? '—' : `${accuracy}%`}</div>
-              <div className="stat-note">Across all attempts</div>
             </div>
           </div>
           <div className="grid two-col">
@@ -1518,7 +1298,7 @@ export default function App() {
           <div className="card mt-16">
             <div className="card-title">Your data</div>
             <div className="card-sub mb-10">
-              Study tasks, focus sessions and quiz scores stay in this browser&apos;s local storage.
+              Study tasks and focus sessions stay in this browser&apos;s local storage.
             </div>
             <div className="settings-list">
               <div className="setting-row">
@@ -1536,7 +1316,7 @@ export default function App() {
                 <div>
                   <div className="setting-name">Clear local data</div>
                   <div className="setting-desc">
-                    Remove tasks, focus history and scores from this device.
+                    Remove tasks and focus history from this device.
                   </div>
                 </div>
                 <button
@@ -1581,13 +1361,6 @@ export default function App() {
         >
           <span>▤</span>Routine
         </button>
-        <button
-          type="button"
-          className={activePage === 'practice' ? 'active' : ''}
-          onClick={() => navigate('practice')}
-        >
-          <span>✎</span>Quiz
-        </button>
       </nav>
 
       {confirmClearOpen && (
@@ -1595,7 +1368,7 @@ export default function App() {
           <div className="confirm-modal">
             <div className="card-title">Clear local data</div>
             <p className="card-sub mt-12">
-              Clear all saved tasks, focus sessions and quiz scores on this device?
+              Clear all saved tasks and focus sessions on this device?
             </p>
             <div className="update-actions mt-16">
               <button type="button" className="danger-btn" onClick={clearAllData}>
