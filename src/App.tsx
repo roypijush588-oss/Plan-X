@@ -1,4 +1,27 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  BellRing,
+  BookOpen,
+  CalendarDays,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Coffee,
+  Dumbbell,
+  GraduationCap,
+  Moon,
+  Sparkles,
+} from 'lucide-react';
+import {
+  DayKey,
+  EXAMS,
+  RoutineSlot,
+  SlotCategory,
+  WEEKLY_SYSTEM,
+  getTodayDayKey,
+} from './data/studySystem';
 
 type PageId =
   | 'overview'
@@ -9,7 +32,8 @@ type PageId =
   | 'updates'
   | 'settings';
 
-type TaskFilter = 'all' | 'today' | 'pending' | 'done';
+type TaskFilter = 'all' | 'today' | 'selected' | 'pending' | 'done';
+type CalendarMode = 'week' | 'month';
 
 interface StudyTask {
   id: number;
@@ -31,13 +55,8 @@ interface FocusSession {
 interface AppState {
   tasks: StudyTask[];
   sessions: FocusSession[];
+  routineChecks: Record<string, Record<string, boolean>>;
   reminderTime: string;
-}
-
-interface ExamItem {
-  date: string;
-  day: string;
-  subject: string;
 }
 
 interface BeforeInstallPromptEvent extends Event {
@@ -46,17 +65,6 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 const STORAGE_KEY = 'madhyamik-focus-v1';
-
-const EXAMS: ExamItem[] = [
-  { date: '2027-03-02', day: 'Tuesday', subject: 'First Language' },
-  { date: '2027-03-03', day: 'Wednesday', subject: 'Second Language' },
-  { date: '2027-03-05', day: 'Friday', subject: 'History' },
-  { date: '2027-03-08', day: 'Monday', subject: 'Geography' },
-  { date: '2027-03-12', day: 'Friday', subject: 'Mathematics' },
-  { date: '2027-03-13', day: 'Saturday', subject: 'Physical Science' },
-  { date: '2027-03-15', day: 'Monday', subject: 'Life Science' },
-  { date: '2027-03-16', day: 'Tuesday', subject: 'Optional Subjects' },
-];
 
 const SUBJECT_PROGRESS_LIST = [
   'History',
@@ -124,13 +132,74 @@ const dayDiff = (date: string): number => {
   return Math.max(0, Math.ceil((b.getTime() - a.getTime()) / 86400000));
 };
 
-const getDefaultTasks = (): StudyTask[] => {
-  const today = todayISO();
-  return [
-    { id: 1, date: today, subject: 'History', title: 'Revise one important History topic', duration: 30, done: false },
-    { id: 2, date: today, subject: 'Mathematics', title: 'Solve 10 Mathematics problems', duration: 45, done: false },
-    { id: 3, date: today, subject: 'Physical Science', title: 'Review key formulas and concepts', duration: 30, done: false },
-  ];
+const DAY_INDEX_MAP: DayKey[] = [
+  'sunday',
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+];
+
+const WEEKDAY_HEADERS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+const getDayKeyForISO = (iso: string): DayKey => {
+  const idx = new Date(`${iso}T12:00:00`).getDay();
+  return DAY_INDEX_MAP[idx];
+};
+
+const getWeekDates = (anchorISO: string): string[] => {
+  const d = new Date(`${anchorISO}T12:00:00`);
+  const day = d.getDay();
+  const diffToMon = day === 0 ? -6 : 1 - day;
+  const mondayISO = addDays(anchorISO, diffToMon);
+  return Array.from({ length: 7 }, (_, i) => addDays(mondayISO, i));
+};
+
+const getMonthGridDates = (anchorISO: string): { iso: string; inMonth: boolean }[] => {
+  const d = new Date(`${anchorISO}T12:00:00`);
+  const year = d.getFullYear();
+  const month = d.getMonth();
+  const firstISO = `${year}-${String(month + 1).padStart(2, '0')}-01`;
+  const firstDay = new Date(`${firstISO}T12:00:00`).getDay();
+  const leadDays = firstDay === 0 ? 6 : firstDay - 1;
+  const gridStartISO = addDays(firstISO, -leadDays);
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const totalCells = Math.ceil((leadDays + daysInMonth) / 7) * 7;
+  return Array.from({ length: totalCells }, (_, i) => {
+    const iso = addDays(gridStartISO, i);
+    const cellMonth = Number(iso.slice(5, 7)) - 1;
+    return { iso, inMonth: cellMonth === month };
+  });
+};
+
+const shiftMonth = (anchorISO: string, delta: number): string => {
+  const [y, m] = anchorISO.split('-').map(Number);
+  const target = new Date(y, m - 1 + delta, 1, 12, 0, 0);
+  return `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-01`;
+};
+
+const formatMonthYear = (iso: string): string =>
+  new Date(`${iso}T12:00:00`).toLocaleDateString('en-IN', {
+    month: 'long',
+    year: 'numeric',
+  });
+
+const formatWeekRange = (weekDates: string[]): string => {
+  const first = new Date(`${weekDates[0]}T12:00:00`);
+  const last = new Date(`${weekDates[6]}T12:00:00`);
+  const sameMonth = first.getMonth() === last.getMonth() && first.getFullYear() === last.getFullYear();
+  const firstStr = first.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: sameMonth ? undefined : 'short',
+  });
+  const lastStr = last.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+  return `${firstStr} – ${lastStr}`;
 };
 
 const loadInitialState = (): AppState => {
@@ -140,6 +209,10 @@ const loadInitialState = (): AppState => {
       return {
         tasks: saved.tasks,
         sessions: Array.isArray(saved.sessions) ? saved.sessions : [],
+        routineChecks:
+          saved.routineChecks && typeof saved.routineChecks === 'object'
+            ? saved.routineChecks
+            : {},
         reminderTime: typeof saved.reminderTime === 'string' ? saved.reminderTime : '19:00',
       };
     }
@@ -147,8 +220,9 @@ const loadInitialState = (): AppState => {
     // Ignore invalid storage data
   }
   return {
-    tasks: getDefaultTasks(),
+    tasks: [],
     sessions: [],
+    routineChecks: {},
     reminderTime: '19:00',
   };
 };
@@ -161,6 +235,133 @@ function BrandLogo() {
         <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z" />
         <path d="m9 9 2 2 4-4" />
       </svg>
+    </div>
+  );
+}
+
+function SlotIcon({ category, title }: { category: SlotCategory; title: string }) {
+  const lower = title.toLowerCase();
+  if (lower.includes('workout')) return <Dumbbell size={18} />;
+  if (lower.includes('sleep')) return <Moon size={18} />;
+  if (category === 'routine' || category === 'health') return <Activity size={18} />;
+  if (category === 'tuition') return <GraduationCap size={18} />;
+  if (category === 'break') return <Coffee size={18} />;
+  if (category === 'error') return <AlertTriangle size={18} />;
+  if (category === 'recall' || category === 'prep') return <Sparkles size={18} />;
+  return <BookOpen size={18} />;
+}
+
+const WHEEL_ITEM_HEIGHT = 56;
+
+function TimerWheelColumn({
+  label,
+  value,
+  max,
+  active,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  max: number;
+  active: boolean;
+  onChange: (val: number) => void;
+}) {
+  const count = max + 1;
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const syncingRef = useRef(false);
+  const recenterTimerRef = useRef<number | null>(null);
+
+  const items = useMemo(
+    () => Array.from({ length: count * 3 }, (_, idx) => idx % count),
+    [count]
+  );
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || !active) return;
+    const currentCenterIdx = Math.round(el.scrollTop / WHEEL_ITEM_HEIGHT) + 1;
+    const currentVal = ((currentCenterIdx % count) + count) % count;
+    const targetTop = (count + value - 1) * WHEEL_ITEM_HEIGHT;
+    if (currentVal !== value || el.scrollTop === 0) {
+      syncingRef.current = true;
+      el.scrollTop = targetTop;
+      requestAnimationFrame(() => {
+        syncingRef.current = false;
+      });
+    }
+  }, [value, active, count]);
+
+  useEffect(() => {
+    return () => {
+      if (recenterTimerRef.current !== null) {
+        window.clearTimeout(recenterTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleScroll = () => {
+    const el = listRef.current;
+    if (!el || syncingRef.current) return;
+    const centerIdx = Math.round(el.scrollTop / WHEEL_ITEM_HEIGHT) + 1;
+    const nextVal = ((centerIdx % count) + count) % count;
+    if (nextVal !== value) {
+      onChange(nextVal);
+    }
+    if (recenterTimerRef.current !== null) {
+      window.clearTimeout(recenterTimerRef.current);
+    }
+    recenterTimerRef.current = window.setTimeout(() => {
+      if (!listRef.current) return;
+      const settledIdx = Math.round(listRef.current.scrollTop / WHEEL_ITEM_HEIGHT) + 1;
+      if (settledIdx < count || settledIdx >= count * 2) {
+        const settledVal = ((settledIdx % count) + count) % count;
+        syncingRef.current = true;
+        listRef.current.scrollTop = (count + settledVal - 1) * WHEEL_ITEM_HEIGHT;
+        requestAnimationFrame(() => {
+          syncingRef.current = false;
+        });
+      }
+    }, 140);
+  };
+
+  const stepBy = (delta: number) => {
+    const el = listRef.current;
+    const nextVal = (value + delta + count) % count;
+    onChange(nextVal);
+    if (el) {
+      el.scrollTo({
+        top: el.scrollTop + delta * WHEEL_ITEM_HEIGHT,
+        behavior: 'smooth',
+      });
+    }
+  };
+
+  return (
+    <div className="wheel-col">
+      <div className="wheel-label">{label}</div>
+      <div className="wheel-viewport">
+        <div ref={listRef} className="wheel-scroll" onScroll={handleScroll} aria-label={label}>
+          {items.map((num, idx) => (
+            <button
+              key={idx}
+              type="button"
+              tabIndex={-1}
+              className={`wheel-item ${num === value ? 'selected' : ''}`}
+              onClick={() => {
+                const centerIdx = listRef.current
+                  ? Math.round(listRef.current.scrollTop / WHEEL_ITEM_HEIGHT) + 1
+                  : count + value;
+                const diff = idx - centerIdx;
+                if (diff !== 0) {
+                  stepBy(diff > 0 ? 1 : -1);
+                }
+              }}
+            >
+              {String(num).padStart(2, '0')}
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
@@ -232,6 +433,10 @@ function TaskItemRow({
 export default function App() {
   const [state, setState] = useState<AppState>(loadInitialState);
   const [activePage, setActivePage] = useState<PageId>('overview');
+  const [selectedDate, setSelectedDate] = useState<string>(todayISO);
+  const [calendarMode, setCalendarMode] = useState<CalendarMode>('week');
+  const [calendarAnchor, setCalendarAnchor] = useState<string>(todayISO);
+  const plannerTopRef = useRef<HTMLDivElement | null>(null);
 
   // Toast
   const [toastMsg, setToastMsg] = useState('');
@@ -349,12 +554,13 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Planner form state
+  // Planner custom task form state
   const [taskDate, setTaskDate] = useState(todayISO);
   const [taskSubject, setTaskSubject] = useState('History');
   const [taskTitle, setTaskTitle] = useState('');
   const [taskDuration, setTaskDuration] = useState(25);
   const [taskFilter, setTaskFilter] = useState<TaskFilter>('all');
+  const [addTaskModalOpen, setAddTaskModalOpen] = useState(false);
 
   const handleAddTask = (e: React.FormEvent) => {
     e.preventDefault();
@@ -375,6 +581,7 @@ export default function App() {
       ],
     }));
     setTaskTitle('');
+    setAddTaskModalOpen(false);
     showToast('Task added to your plan');
   };
 
@@ -393,76 +600,270 @@ export default function App() {
     showToast('Task removed');
   };
 
+  const today = todayISO();
+  const todayDayKey = getTodayDayKey();
+  const todayDayPlan = WEEKLY_SYSTEM[todayDayKey];
+  const activeDayKey = getDayKeyForISO(selectedDate);
+  const activeDayPlan = WEEKLY_SYSTEM[activeDayKey];
+
+  const selectedDayChecks = state.routineChecks[`${selectedDate}:${activeDayKey}`] || {};
+  const todayChecks = state.routineChecks[`${today}:${todayDayKey}`] || {};
+
+  const toggleRoutineSlot = (dateISO: string, dayKey: DayKey, slotId: string) => {
+    const k = `${dateISO}:${dayKey}`;
+    setState((prev) => {
+      const current = prev.routineChecks[k] || {};
+      return {
+        ...prev,
+        routineChecks: {
+          ...prev.routineChecks,
+          [k]: {
+            ...current,
+            [slotId]: !current[slotId],
+          },
+        },
+      };
+    });
+  };
+
+  const getDayProgress = useCallback(
+    (iso: string) => {
+      const dk = getDayKeyForISO(iso);
+      const plan = WEEKLY_SYSTEM[dk];
+      const checks = state.routineChecks[`${iso}:${dk}`] || {};
+      const routineDone = plan.slots.filter((s) => checks[s.id]).length;
+      const routineTotal = plan.slots.length;
+      const dayExtraTasks = state.tasks.filter((t) => t.date === iso);
+      const extraDone = dayExtraTasks.filter((t) => t.done).length;
+      const extraTotal = dayExtraTasks.length;
+      const done = routineDone + extraDone;
+      const total = routineTotal + extraTotal;
+      const percent = total ? Math.round((done / total) * 100) : 0;
+      return { routineDone, routineTotal, extraDone, extraTotal, done, total, percent };
+    },
+    [state.routineChecks, state.tasks]
+  );
+
+  const selectedDayProgress = useMemo(
+    () => getDayProgress(selectedDate),
+    [getDayProgress, selectedDate]
+  );
+
+  const weekDates = useMemo(() => getWeekDates(calendarAnchor), [calendarAnchor]);
+  const monthGridDates = useMemo(() => getMonthGridDates(calendarAnchor), [calendarAnchor]);
+
   // Focus timer state
   const [durationSec, setDurationSec] = useState(25 * 60);
   const [remainingSec, setRemainingSec] = useState(25 * 60);
   const [timerRunning, setTimerRunning] = useState(false);
+  const [timerActive, setTimerActive] = useState(false);
+  const [timerAlarmActive, setTimerAlarmActive] = useState(false);
+  const [completedSessionInfo, setCompletedSessionInfo] = useState<{
+    mins: number;
+    subject: string;
+    topic: string;
+  } | null>(null);
   const [focusSubject, setFocusSubject] = useState('History');
   const [focusTopic, setFocusTopic] = useState('');
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const endAtRef = useRef<number | null>(null);
+  const completedRef = useRef(false);
+
+  const unlockAudio = useCallback(() => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+        audioCtxRef.current = new AudioCtx();
+      }
+      if (audioCtxRef.current.state === 'suspended') {
+        audioCtxRef.current.resume().catch(() => {});
+      }
+    } catch {
+      // Ignore audio errors on restricted devices
+    }
+  }, []);
+
+  const playTimerCompleteSound = useCallback(() => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+        audioCtxRef.current = new AudioCtx();
+      }
+      const ctx = audioCtxRef.current;
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      const now = ctx.currentTime;
+      [0, 0.7].forEach((cycleOffset) => {
+        notes.forEach((freq, idx) => {
+          const startAt = now + cycleOffset + idx * 0.11;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, startAt);
+          gain.gain.setValueAtTime(0.0001, startAt);
+          gain.gain.exponentialRampToValueAtTime(0.24, startAt + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.48);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(startAt);
+          osc.stop(startAt + 0.5);
+        });
+      });
+    } catch {
+      // Ignore audio errors on restricted devices
+    }
+  }, []);
+
+  const triggerTimerVibration = useCallback(() => {
+    try {
+      if ('vibrate' in navigator && typeof navigator.vibrate === 'function') {
+        navigator.vibrate([300, 140, 300, 140, 450]);
+      }
+    } catch {
+      // Ignore vibration errors on unsupported browsers
+    }
+  }, []);
+
+  const stopTimerAlarm = useCallback(() => {
+    setTimerAlarmActive(false);
+    try {
+      if ('vibrate' in navigator && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(0);
+      }
+    } catch {
+      // Ignore vibration errors on unsupported browsers
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!timerAlarmActive) return;
+    playTimerCompleteSound();
+    triggerTimerVibration();
+    const alarmId = window.setInterval(() => {
+      playTimerCompleteSound();
+      triggerTimerVibration();
+    }, 1800);
+    return () => {
+      window.clearInterval(alarmId);
+      try {
+        if ('vibrate' in navigator && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(0);
+        }
+      } catch {
+        // Ignore
+      }
+    };
+  }, [timerAlarmActive, playTimerCompleteSound, triggerTimerVibration]);
+
+  const remainingSecRef = useRef(remainingSec);
+  remainingSecRef.current = remainingSec;
 
   useEffect(() => {
     if (!timerRunning) return;
+    if (!endAtRef.current) {
+      endAtRef.current = Date.now() + remainingSecRef.current * 1000;
+    }
     const id = window.setInterval(() => {
-      setRemainingSec((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(id);
-          setTimerRunning(false);
-          const mins = Math.max(1, Math.round(durationSec / 60));
-          setState((s) => ({
-            ...s,
-            sessions: [
-              ...s.sessions,
-              {
-                date: todayISO(),
-                minutes: mins,
-                subject: focusSubject,
-                topic: focusTopic.trim(),
-                at: new Date().toISOString(),
-              },
-            ],
-          }));
-          showToast('Focus session saved');
-          if ('Notification' in window && Notification.permission === 'granted') {
-            new Notification('Focus session complete', {
-              body: `${mins} minutes recorded for ${focusSubject}.`,
-            });
-          }
-          return 0;
+      if (!endAtRef.current) return;
+      const secsLeft = Math.max(0, Math.ceil((endAtRef.current - Date.now()) / 1000));
+      setRemainingSec(secsLeft);
+      if (secsLeft <= 0 && !completedRef.current) {
+        completedRef.current = true;
+        endAtRef.current = null;
+        window.clearInterval(id);
+        setTimerRunning(false);
+        const mins = Math.max(1, Math.round(durationSec / 60));
+        setCompletedSessionInfo({
+          mins,
+          subject: focusSubject,
+          topic: focusTopic.trim(),
+        });
+        setTimerAlarmActive(true);
+        setState((s) => ({
+          ...s,
+          sessions: [
+            ...s.sessions,
+            {
+              date: todayISO(),
+              minutes: mins,
+              subject: focusSubject,
+              topic: focusTopic.trim(),
+              at: new Date().toISOString(),
+            },
+          ],
+        }));
+        showToast('Focus session saved');
+        if ('Notification' in window && Notification.permission === 'granted') {
+          new Notification('Focus session complete', {
+            body: `${mins} minutes recorded for ${focusSubject}.`,
+          });
         }
-        return prev - 1;
-      });
-    }, 1000);
+      }
+    }, 250);
     return () => window.clearInterval(id);
   }, [timerRunning, durationSec, focusSubject, focusTopic, showToast]);
 
   const handleTimerStartPause = () => {
+    if (durationSec <= 0) return;
+    stopTimerAlarm();
     if (timerRunning) {
+      if (endAtRef.current) {
+        setRemainingSec(Math.max(0, Math.ceil((endAtRef.current - Date.now()) / 1000)));
+      }
+      endAtRef.current = null;
       setTimerRunning(false);
       return;
     }
-    if (remainingSec === 0) {
+    unlockAudio();
+    const startSec = remainingSec === 0 || !timerActive ? durationSec : remainingSec;
+    if (remainingSec === 0 || !timerActive) {
       setRemainingSec(durationSec);
     }
+    completedRef.current = false;
+    endAtRef.current = Date.now() + startSec * 1000;
+    setTimerActive(true);
     setTimerRunning(true);
   };
 
   const handleTimerReset = () => {
+    stopTimerAlarm();
+    endAtRef.current = null;
+    completedRef.current = false;
     setTimerRunning(false);
+    setTimerActive(false);
     setRemainingSec(durationSec);
   };
 
   const handleSelectPreset = (minutes: number) => {
+    stopTimerAlarm();
+    endAtRef.current = null;
+    completedRef.current = false;
     setTimerRunning(false);
+    setTimerActive(false);
     const secs = minutes * 60;
     setDurationSec(secs);
     setRemainingSec(secs);
+  };
+
+  const updatePickerDuration = (h: number, m: number, s: number) => {
+    const total = h * 3600 + m * 60 + s;
+    setDurationSec(total);
+    setRemainingSec(total);
   };
 
   // Clear data confirmation modal
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
   // Derived metrics
-  const today = todayISO();
   const todayPillText = useMemo(
     () =>
       new Date().toLocaleDateString('en-IN', {
@@ -490,30 +891,38 @@ export default function App() {
     .filter((s) => s.date === today)
     .reduce((a, s) => a + s.minutes, 0);
 
-  const doneCount = state.tasks.filter((t) => t.done).length;
-  const totalTasksCount = state.tasks.length;
-  const completionRate = totalTasksCount
-    ? Math.round((doneCount / totalTasksCount) * 100)
+  const todayRoutineDone = todayDayPlan.slots.filter((s) => todayChecks[s.id]).length;
+  const todayRoutineTotal = todayDayPlan.slots.length;
+  const todayRoutineRate = todayRoutineTotal
+    ? Math.round((todayRoutineDone / todayRoutineTotal) * 100)
     : 0;
 
-  const todayTasks = state.tasks.filter((t) => t.date === today);
+  const doneCount = state.tasks.filter((t) => t.done).length;
+  const totalTasksCount = state.tasks.length;
 
   const filteredTasks = useMemo(() => {
     const sorted = [...state.tasks].sort((a, b) => a.date.localeCompare(b.date));
     if (taskFilter === 'today') return sorted.filter((t) => t.date === today);
+    if (taskFilter === 'selected') return sorted.filter((t) => t.date === selectedDate);
     if (taskFilter === 'pending') return sorted.filter((t) => !t.done);
     if (taskFilter === 'done') return sorted.filter((t) => t.done);
     return sorted;
-  }, [state.tasks, taskFilter, today]);
+  }, [state.tasks, taskFilter, today, selectedDate]);
 
-  const timerMinutes = Math.floor(remainingSec / 60);
-  const timerSeconds = remainingSec % 60;
-  const timerProgress = (1 - remainingSec / durationSec) * 100;
+  const pickerHours = Math.min(99, Math.floor(durationSec / 3600));
+  const pickerMinutes = Math.floor((durationSec % 3600) / 60);
+  const pickerSeconds = durationSec % 60;
+  const cdHours = Math.floor(remainingSec / 3600);
+  const cdMinutes = Math.floor((remainingSec % 3600) / 60);
+  const cdSeconds = remainingSec % 60;
+  const timerProgress = durationSec > 0 ? ((durationSec - remainingSec) / durationSec) * 100 : 0;
   const timerStateLabel = timerRunning
     ? 'Focus in progress'
-    : remainingSec === 0
+    : timerActive && remainingSec === 0
       ? 'Session complete'
-      : 'Ready to focus';
+      : timerActive
+        ? 'Paused'
+        : 'Scroll to set hours, minutes & seconds';
 
   const exportData = () => {
     const blob = new Blob([JSON.stringify(state, null, 2)], {
@@ -531,6 +940,7 @@ export default function App() {
     setState({
       tasks: [],
       sessions: [],
+      routineChecks: {},
       reminderTime: '19:00',
     });
     setConfirmClearOpen(false);
@@ -538,6 +948,38 @@ export default function App() {
   };
 
   const crumbLabel = `Workspace / ${activePage[0].toUpperCase() + activePage.slice(1)}`;
+
+  const renderSlotRow = (
+    slot: RoutineSlot,
+    dateISO: string,
+    dayKey: DayKey,
+    checks: Record<string, boolean>
+  ) => {
+    const done = Boolean(checks[slot.id]);
+    return (
+      <div key={slot.id} className={`timeline-row ${done ? 'done' : ''}`}>
+        <button
+          type="button"
+          className={`check-circle ${done ? 'checked' : ''}`}
+          onClick={() => toggleRoutineSlot(dateISO, dayKey, slot.id)}
+          aria-label={`Mark ${slot.title} completed`}
+        >
+          {done && <Check size={14} strokeWidth={3} />}
+        </button>
+        <div className="time-stack">
+          <span className="time-start">{slot.start}</span>
+          <span className="time-end">{slot.end || ''}</span>
+        </div>
+        <div className={`slot-icon-box ${slot.category}`}>
+          <SlotIcon category={slot.category} title={slot.title} />
+        </div>
+        <div className="slot-main">
+          <div className="slot-title">{slot.title}</div>
+          <div className="slot-meta">{slot.meta}</div>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="app">
@@ -666,9 +1108,9 @@ export default function App() {
               <div className="stat-head">
                 Tasks completed <span className="stat-icon">✓</span>
               </div>
-              <div className="stat-value">{completionRate}%</div>
+              <div className="stat-value">{todayRoutineRate}%</div>
               <div className="stat-note">
-                {doneCount} of {totalTasksCount} planned tasks
+                {todayRoutineDone} of {todayRoutineTotal} routine blocks
               </div>
             </div>
             <div className="stat">
@@ -692,20 +1134,49 @@ export default function App() {
               <div className="card-head">
                 <div>
                   <div className="card-title">Today&apos;s study plan</div>
-                  <div className="card-sub">Keep your daily goals visible and manageable.</div>
+                  <div className="card-sub">
+                    {todayDayPlan.label} — {todayDayPlan.subtitle} ({todayDayPlan.selfStudyTarget})
+                  </div>
                 </div>
-                <button type="button" className="text-link" onClick={() => navigate('planner')}>
+                <button
+                  type="button"
+                  className="text-link"
+                  onClick={() => {
+                    setSelectedDate(today);
+                    setCalendarAnchor(today);
+                    navigate('planner');
+                  }}
+                >
                   Manage plan →
                 </button>
               </div>
               <div className="task-list">
-                {todayTasks.length ? (
-                  todayTasks.map((t) => (
-                    <TaskItemRow key={t.id} task={t} onToggle={toggleTask} onDelete={deleteTask} />
-                  ))
-                ) : (
-                  <div className="empty">No tasks planned for today. Add a goal in Study Planner.</div>
-                )}
+                {todayDayPlan.slots
+                  .filter((s) => s.category !== 'break')
+                  .slice(0, 5)
+                  .map((slot) => {
+                    const done = Boolean(todayChecks[slot.id]);
+                    return (
+                      <div key={slot.id} className={`task ${done ? 'done' : ''}`}>
+                        <input
+                          type="checkbox"
+                          checked={done}
+                          onChange={() => toggleRoutineSlot(today, todayDayKey, slot.id)}
+                          aria-label={`Mark ${slot.title} completed`}
+                        />
+                        <div className="task-main">
+                          <div className="task-name">{slot.title}</div>
+                          <div className="task-meta">
+                            {slot.start}
+                            {slot.end ? ` – ${slot.end}` : ''} · {slot.meta}
+                          </div>
+                        </div>
+                        <span className={`tag ${done ? 'teal' : ''}`}>
+                          {done ? 'Done' : 'Planned'}
+                        </span>
+                      </div>
+                    );
+                  })}
               </div>
             </div>
 
@@ -776,7 +1247,7 @@ export default function App() {
                   ▥ View progress
                 </button>
                 <button type="button" className="secondary-btn" onClick={() => navigate('planner')}>
-                  ＋ Add task
+                  ＋ Study plan
                 </button>
                 <button type="button" className="secondary-btn" onClick={() => navigate('routine')}>
                   ▤ Exam routine
@@ -786,138 +1257,293 @@ export default function App() {
           </div>
         </section>
 
-        {/* Planner */}
+        {/* Study Planner — Routine at top, extra tasks, and Weekly/Monthly Calendar at bottom */}
         <section className={`page ${activePage === 'planner' ? 'active' : ''}`}>
-          <div className="section-title">Study Planner</div>
-          <p className="section-desc">
-            Create your own daily goals. Your plan text is saved exactly as you enter it, in any language.
-          </p>
-          <div className="grid two-col">
-            <div className="card">
-              <div className="card-head">
-                <div>
-                  <div className="card-title">Add a study task</div>
-                  <div className="card-sub">Choose a date, subject and a clear target.</div>
+          <div className="card" ref={plannerTopRef}>
+            <div className="card-head">
+              <div>
+                <div className="card-title" style={{ fontSize: '18px' }}>
+                  {activeDayPlan.label} — Detailed Routine
+                </div>
+                <div className="card-sub">
+                  {fmtDate(selectedDate)}
+                  {selectedDate === today ? ' (Today)' : ''} · {activeDayPlan.subtitle} ({activeDayPlan.selfStudyTarget})
                 </div>
               </div>
-              <form onSubmit={handleAddTask}>
-                <div className="form-row">
-                  <div className="field">
-                    <label htmlFor="taskDate">DATE</label>
-                    <input
-                      id="taskDate"
-                      type="date"
-                      value={taskDate}
-                      onChange={(e) => setTaskDate(e.target.value)}
-                      required
-                    />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="taskSubject">SUBJECT</label>
-                    <select
-                      id="taskSubject"
-                      value={taskSubject}
-                      onChange={(e) => setTaskSubject(e.target.value)}
-                    >
-                      {PLANNER_SUBJECTS.map((subj) => (
-                        <option key={subj} value={subj}>
-                          {subj}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                <div className="field mt-12">
-                  <label htmlFor="taskTitle">YOUR TASK / PERSONAL PLAN</label>
-                  <input
-                    id="taskTitle"
-                    maxLength={120}
-                    value={taskTitle}
-                    onChange={(e) => setTaskTitle(e.target.value)}
-                    placeholder="e.g. Revise Chapter 3, solve 10 questions…"
-                    required
-                  />
-                </div>
-                <div className="form-row form-row-end">
-                  <div className="field">
-                    <label htmlFor="taskDuration">TARGET DURATION</label>
-                    <select
-                      id="taskDuration"
-                      value={taskDuration}
-                      onChange={(e) => setTaskDuration(Number(e.target.value))}
-                    >
-                      <option value={25}>25 minutes</option>
-                      <option value={30}>30 minutes</option>
-                      <option value={45}>45 minutes</option>
-                      <option value={60}>60 minutes</option>
-                      <option value={90}>90 minutes</option>
-                    </select>
-                  </div>
-                  <button className="primary-btn" type="submit">
-                    ＋ Add to plan
-                  </button>
-                </div>
-              </form>
+              <span className="tag teal">
+                {selectedDayProgress.done}/{selectedDayProgress.total} done
+              </span>
             </div>
 
-            <div className="card">
-              <div className="card-head">
-                <div>
-                  <div className="card-title">Plan progress</div>
-                  <div className="card-sub">Your completion rate for all saved tasks.</div>
-                </div>
-                <span className="tag teal">{completionRate}% done</span>
+            <div className="plan-progress-strip" aria-label="Daily task completion">
+              <div className="plan-progress-top">
+                <span className="plan-progress-label">
+                  Daily completion · {selectedDayProgress.done} of {selectedDayProgress.total} tasks
+                </span>
+                <span className="plan-progress-pct">{selectedDayProgress.percent}%</span>
               </div>
-              <div className="progress-track planner-track">
-                <div className="progress-fill" style={{ width: `${completionRate}%` }} />
+              <div className="progress-track">
+                <div
+                  className="progress-fill"
+                  style={{
+                    width: `${selectedDayProgress.percent}%`,
+                    transition: 'width 0.25s ease',
+                  }}
+                />
               </div>
-              <div className="progress-list">
-                {SUBJECT_PROGRESS_LIST.map((subj) => {
-                  const a = state.tasks.filter((t) => t.subject === subj);
-                  const d = a.filter((t) => t.done).length;
-                  const p = a.length ? Math.round((d / a.length) * 100) : 0;
-                  return (
-                    <div className="progress-row" key={subj}>
-                      <span>{subj}</span>
-                      <div className="progress-track">
-                        <div className="progress-fill" style={{ width: `${p}%` }} />
-                      </div>
-                      <span>{a.length ? `${d}/${a.length}` : '—'}</span>
-                    </div>
-                  );
-                })}
+            </div>
+
+            {activeDayPlan.specialRuleTitle && (
+              <div className="update-box mb-12">
+                <div className="update-date">{activeDayPlan.specialRuleTitle}</div>
+                <p>{activeDayPlan.specialRuleText}</p>
               </div>
-              <div className="notice mt-16">
-                Tip: Break large chapters into small targets. You can keep personal timetable notes in Bengali or any language—nothing is automatically translated.
-              </div>
+            )}
+
+            <div className="timeline-list">
+              {activeDayPlan.slots.map((slot) =>
+                renderSlotRow(slot, selectedDate, activeDayKey, selectedDayChecks)
+              )}
             </div>
           </div>
 
-          <div className="card mt-16">
-            <div className="card-head">
-              <div>
-                <div className="card-title">Your saved tasks</div>
-                <div className="card-sub">Mark tasks complete or remove them when your plan changes.</div>
+          <div className="mt-16">
+            <button
+              type="button"
+              className="primary-btn"
+              onClick={() => {
+                setTaskDate(selectedDate);
+                setAddTaskModalOpen(true);
+              }}
+            >
+              ＋ Add an extra study task
+            </button>
+          </div>
+
+          {state.tasks.length > 0 && (
+            <div className="card mt-16">
+              <div className="card-head">
+                <div>
+                  <div className="card-title">Your extra saved tasks</div>
+                  <div className="card-sub">Mark tasks complete or remove them when your plan changes.</div>
+                </div>
+                <select
+                  className="task-filter-select"
+                  value={taskFilter}
+                  onChange={(e) => setTaskFilter(e.target.value as TaskFilter)}
+                >
+                  <option value="all">All tasks</option>
+                  <option value="selected">Selected day</option>
+                  <option value="today">Today</option>
+                  <option value="pending">Pending</option>
+                  <option value="done">Completed</option>
+                </select>
               </div>
-              <select
-                className="task-filter-select"
-                value={taskFilter}
-                onChange={(e) => setTaskFilter(e.target.value as TaskFilter)}
-              >
-                <option value="all">All tasks</option>
-                <option value="today">Today</option>
-                <option value="pending">Pending</option>
-                <option value="done">Completed</option>
-              </select>
+              <div className="task-list">
+                {filteredTasks.length ? (
+                  filteredTasks.map((t) => (
+                    <TaskItemRow key={t.id} task={t} onToggle={toggleTask} onDelete={deleteTask} />
+                  ))
+                ) : (
+                  <div className="empty">No matching tasks in this filter.</div>
+                )}
+              </div>
             </div>
-            <div className="task-list">
-              {filteredTasks.length ? (
-                filteredTasks.map((t) => (
-                  <TaskItemRow key={t.id} task={t} onToggle={toggleTask} onDelete={deleteTask} />
-                ))
-              ) : (
-                <div className="empty">Nothing here yet. Add a study task above.</div>
-              )}
+          )}
+
+          <div className="card mt-16">
+            <div className="cal-top-row">
+              <div>
+                <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                  <CalendarDays size={16} color="#5a8cff" />
+                  <span>Study Calendar</span>
+                </div>
+                <div className="card-sub">
+                  Pick any day to view its routine and track task progress
+                </div>
+              </div>
+              <div className="cal-mode-toggle" role="tablist" aria-label="Calendar view">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={calendarMode === 'week'}
+                  className={`cal-mode-btn ${calendarMode === 'week' ? 'active' : ''}`}
+                  onClick={() => {
+                    setCalendarMode('week');
+                    setCalendarAnchor(selectedDate);
+                  }}
+                >
+                  Week
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={calendarMode === 'month'}
+                  className={`cal-mode-btn ${calendarMode === 'month' ? 'active' : ''}`}
+                  onClick={() => {
+                    setCalendarMode('month');
+                    setCalendarAnchor(selectedDate);
+                  }}
+                >
+                  Month
+                </button>
+              </div>
+            </div>
+
+            <div className="cal-nav-bar">
+              <div className="cal-nav-group">
+                <button
+                  type="button"
+                  className="cal-nav-btn"
+                  aria-label={calendarMode === 'week' ? 'Previous week' : 'Previous month'}
+                  onClick={() =>
+                    setCalendarAnchor((prev) =>
+                      calendarMode === 'week' ? addDays(prev, -7) : shiftMonth(prev, -1)
+                    )
+                  }
+                >
+                  <ChevronLeft size={16} />
+                </button>
+                <span className="cal-period-label">
+                  {calendarMode === 'week'
+                    ? formatWeekRange(weekDates)
+                    : formatMonthYear(calendarAnchor)}
+                </span>
+                <button
+                  type="button"
+                  className="cal-nav-btn"
+                  aria-label={calendarMode === 'week' ? 'Next week' : 'Next month'}
+                  onClick={() =>
+                    setCalendarAnchor((prev) =>
+                      calendarMode === 'week' ? addDays(prev, 7) : shiftMonth(prev, 1)
+                    )
+                  }
+                >
+                  <ChevronRight size={16} />
+                </button>
+              </div>
+              <button
+                type="button"
+                className="cal-today-btn"
+                onClick={() => {
+                  setSelectedDate(today);
+                  setCalendarAnchor(today);
+                }}
+              >
+                Today
+              </button>
+            </div>
+
+            {calendarMode === 'week' ? (
+              <div className="cal-grid">
+                {weekDates.map((iso) => {
+                  const prog = getDayProgress(iso);
+                  const isToday = iso === today;
+                  const isSelected = iso === selectedDate;
+                  const isComplete = prog.total > 0 && prog.done === prog.total;
+                  const dk = getDayKeyForISO(iso);
+                  const shortLabel = WEEKLY_SYSTEM[dk].shortLabel;
+                  const dayNum = Number(iso.slice(8, 10));
+                  return (
+                    <button
+                      key={iso}
+                      type="button"
+                      className={`cal-day-cell ${isToday ? 'today' : ''} ${isSelected ? 'selected' : ''} ${isComplete ? 'complete' : ''}`}
+                      onClick={() => setSelectedDate(iso)}
+                    >
+                      <span className="cal-day-short">{shortLabel}</span>
+                      <div className="cal-cell-top">
+                        <span className="cal-day-num">{dayNum}</span>
+                        {isToday && <span className="cal-today-dot" aria-label="Today" />}
+                      </div>
+                      <div className="cal-mini-bar">
+                        <div
+                          className={`cal-mini-fill ${isComplete ? 'complete' : ''}`}
+                          style={{ width: `${prog.percent}%` }}
+                        />
+                      </div>
+                      <span className="cal-cell-count">
+                        {prog.done}/{prog.total}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <>
+                <div className="cal-weekdays">
+                  {WEEKDAY_HEADERS.map((wd) => (
+                    <div key={wd} className="cal-weekday">
+                      {wd}
+                    </div>
+                  ))}
+                </div>
+                <div className="cal-grid">
+                  {monthGridDates.map(({ iso, inMonth }) => {
+                    const prog = getDayProgress(iso);
+                    const isToday = iso === today;
+                    const isSelected = iso === selectedDate;
+                    const isComplete = prog.total > 0 && prog.done === prog.total;
+                    const dayNum = Number(iso.slice(8, 10));
+                    return (
+                      <button
+                        key={iso}
+                        type="button"
+                        className={`cal-day-cell ${inMonth ? '' : 'outside'} ${isToday ? 'today' : ''} ${isSelected ? 'selected' : ''} ${isComplete ? 'complete' : ''}`}
+                        onClick={() => {
+                          setSelectedDate(iso);
+                          if (!inMonth) setCalendarAnchor(iso);
+                        }}
+                      >
+                        <div className="cal-cell-top">
+                          <span className="cal-day-num">{dayNum}</span>
+                          {isToday && <span className="cal-today-dot" aria-label="Today" />}
+                        </div>
+                        <div className="cal-mini-bar">
+                          <div
+                            className={`cal-mini-fill ${isComplete ? 'complete' : ''}`}
+                            style={{ width: `${prog.percent}%` }}
+                          />
+                        </div>
+                        <span className="cal-cell-count">
+                          {prog.done}/{prog.total}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            <div className="cal-summary">
+              <div>
+                <div className="cal-summary-title">
+                  <span>
+                    {activeDayPlan.label}, {fmtDate(selectedDate)}
+                  </span>
+                  {selectedDate === today && <span className="tag teal">Today</span>}
+                </div>
+                <div className="cal-summary-sub">
+                  {selectedDayProgress.routineDone}/{selectedDayProgress.routineTotal} routine blocks
+                  {selectedDayProgress.extraTotal > 0
+                    ? ` · ${selectedDayProgress.extraDone}/${selectedDayProgress.extraTotal} extra tasks`
+                    : ''}
+                </div>
+              </div>
+              <div className="cal-summary-right">
+                <span className={`tag ${selectedDayProgress.percent === 100 ? 'teal' : ''}`}>
+                  {selectedDayProgress.percent}% done
+                </span>
+                <button
+                  type="button"
+                  className="small-btn"
+                  onClick={() =>
+                    plannerTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                  }
+                >
+                  ↑ Routine
+                </button>
+              </div>
             </div>
           </div>
         </section>
@@ -1024,38 +1650,99 @@ export default function App() {
           <div className="timer-layout">
             <div className="card timer-card">
               <div className="eyebrow">Deep work session</div>
-              <div
-                className="timer-ring"
-                style={{ '--progress': `${timerProgress}%` } as React.CSSProperties}
-              >
-                <div className="timer-time">
-                  {String(timerMinutes).padStart(2, '0')}:{String(timerSeconds).padStart(2, '0')}
-                </div>
+
+              <div className="timer-picker-wrap">
+                {!timerActive ? (
+                  <div className="timer-wheel-grid">
+                    <TimerWheelColumn
+                      label="Hours"
+                      value={pickerHours}
+                      max={99}
+                      active={activePage === 'timer' && !timerActive}
+                      onChange={(h) => updatePickerDuration(h, pickerMinutes, pickerSeconds)}
+                    />
+                    <div className="wheel-colon">:</div>
+                    <TimerWheelColumn
+                      label="Minutes"
+                      value={pickerMinutes}
+                      max={59}
+                      active={activePage === 'timer' && !timerActive}
+                      onChange={(m) => updatePickerDuration(pickerHours, m, pickerSeconds)}
+                    />
+                    <div className="wheel-colon">:</div>
+                    <TimerWheelColumn
+                      label="Seconds"
+                      value={pickerSeconds}
+                      max={59}
+                      active={activePage === 'timer' && !timerActive}
+                      onChange={(s) => updatePickerDuration(pickerHours, pickerMinutes, s)}
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <div className="timer-wheel-grid">
+                      <div className="wheel-label">Hours</div>
+                      <div />
+                      <div className="wheel-label">Minutes</div>
+                      <div />
+                      <div className="wheel-label">Seconds</div>
+                    </div>
+                    <div className="timer-countdown-row">
+                      <div className="timer-cd-cell">{String(cdHours).padStart(2, '0')}</div>
+                      <div className="timer-cd-colon">:</div>
+                      <div className="timer-cd-cell">{String(cdMinutes).padStart(2, '0')}</div>
+                      <div className="timer-cd-colon">:</div>
+                      <div className="timer-cd-cell">{String(cdSeconds).padStart(2, '0')}</div>
+                    </div>
+                    <div className="timer-progress-track">
+                      <div
+                        className="timer-progress-fill"
+                        style={{ width: `${Math.min(100, Math.max(0, timerProgress))}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
+
               <div className="timer-label">{timerStateLabel}</div>
-              <div className="timer-presets">
-                {[25, 45, 60, 90].map((min) => (
-                  <button
-                    key={min}
-                    type="button"
-                    className={`preset ${durationSec === min * 60 ? 'active' : ''}`}
-                    onClick={() => handleSelectPreset(min)}
-                  >
-                    {min} min
-                  </button>
-                ))}
-              </div>
-              <div className="timer-actions">
+
+              {!timerActive && (
+                <div className="timer-presets">
+                  {[25, 45, 60, 90].map((min) => (
+                    <button
+                      key={min}
+                      type="button"
+                      className={`preset ${durationSec === min * 60 ? 'active' : ''}`}
+                      onClick={() => handleSelectPreset(min)}
+                    >
+                      {min} min
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className={`timer-actions ${timerActive ? 'mt-16' : ''}`}>
                 <button
                   type="button"
-                  className="primary-btn big-start"
+                  className="timer-start-pill"
+                  disabled={durationSec <= 0}
                   onClick={handleTimerStartPause}
                 >
-                  {timerRunning ? 'Pause' : 'Start session'}
+                  {timerRunning
+                    ? 'Pause'
+                    : timerActive && remainingSec > 0
+                      ? 'Resume'
+                      : 'Start'}
                 </button>
-                <button type="button" className="secondary-btn" onClick={handleTimerReset}>
-                  Reset
-                </button>
+                {timerActive && (
+                  <button
+                    type="button"
+                    className="secondary-btn timer-reset-pill"
+                    onClick={handleTimerReset}
+                  >
+                    Reset
+                  </button>
+                )}
               </div>
               <div className="focus-note">Keep this tab open while the timer is running.</div>
             </div>
@@ -1125,18 +1812,20 @@ export default function App() {
             </div>
             <div className="stat">
               <div className="stat-head">
-                Completed tasks <span className="stat-icon">✓</span>
+                Today&apos;s routine <span className="stat-icon">✓</span>
               </div>
-              <div className="stat-value">{doneCount}</div>
-              <div className="stat-note">Tasks marked done</div>
+              <div className="stat-value">{todayRoutineRate}%</div>
+              <div className="stat-note">
+                {todayRoutineDone} of {todayRoutineTotal} blocks
+              </div>
             </div>
             <div className="stat">
               <div className="stat-head">
-                Completion rate <span className="stat-icon">▦</span>
+                Extra tasks done <span className="stat-icon">▦</span>
               </div>
-              <div className="stat-value">{completionRate}%</div>
+              <div className="stat-value">{doneCount}</div>
               <div className="stat-note">
-                {doneCount} of {totalTasksCount} planned tasks
+                {doneCount} of {totalTasksCount} extra tasks
               </div>
             </div>
           </div>
@@ -1153,7 +1842,7 @@ export default function App() {
             <div className="card">
               <div className="card-title">Subject task progress</div>
               <div className="card-sub mb-17">
-                Completed tasks compared with planned tasks.
+                Completed extra tasks compared with planned extra tasks.
               </div>
               <div className="progress-list">
                 {SUBJECT_PROGRESS_LIST.map((subj) => {
@@ -1362,6 +2051,125 @@ export default function App() {
           <span>▤</span>Routine
         </button>
       </nav>
+
+      {addTaskModalOpen && (
+        <div
+          className="confirm-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setAddTaskModalOpen(false);
+          }}
+        >
+          <div className="confirm-modal" style={{ maxWidth: '460px' }}>
+            <div className="card-head" style={{ marginBottom: '12px' }}>
+              <div>
+                <div className="card-title">Add an extra study task</div>
+                <div className="card-sub">Choose a date, subject and a clear target.</div>
+              </div>
+            </div>
+            <form onSubmit={handleAddTask}>
+              <div className="form-row">
+                <div className="field">
+                  <label htmlFor="taskDate">DATE</label>
+                  <input
+                    id="taskDate"
+                    type="date"
+                    value={taskDate}
+                    onChange={(e) => setTaskDate(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="taskSubject">SUBJECT</label>
+                  <select
+                    id="taskSubject"
+                    value={taskSubject}
+                    onChange={(e) => setTaskSubject(e.target.value)}
+                  >
+                    {PLANNER_SUBJECTS.map((subj) => (
+                      <option key={subj} value={subj}>
+                        {subj}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="field mt-12">
+                <label htmlFor="taskTitle">YOUR TASK / PERSONAL PLAN</label>
+                <input
+                  id="taskTitle"
+                  maxLength={120}
+                  value={taskTitle}
+                  onChange={(e) => setTaskTitle(e.target.value)}
+                  placeholder="e.g. Revise Chapter 3, solve 10 questions…"
+                  required
+                />
+              </div>
+              <div className="field mt-12">
+                <label htmlFor="taskDuration">TARGET DURATION</label>
+                <select
+                  id="taskDuration"
+                  value={taskDuration}
+                  onChange={(e) => setTaskDuration(Number(e.target.value))}
+                >
+                  <option value={25}>25 minutes</option>
+                  <option value={30}>30 minutes</option>
+                  <option value={45}>45 minutes</option>
+                  <option value={60}>60 minutes</option>
+                  <option value={90}>90 minutes</option>
+                </select>
+              </div>
+              <div className="update-actions mt-16">
+                <button className="primary-btn" type="submit">
+                  ＋ Add to plan
+                </button>
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  onClick={() => setAddTaskModalOpen(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {timerAlarmActive && (
+        <div className="confirm-backdrop" role="alertdialog" aria-modal="true">
+          <div className="confirm-modal" style={{ textAlign: 'center', maxWidth: '380px' }}>
+            <div className="alarm-modal-icon">
+              <BellRing size={24} />
+            </div>
+            <div className="card-title" style={{ fontSize: '18px' }}>
+              Time&apos;s up!
+            </div>
+            <p className="card-sub mt-12" style={{ fontSize: '12.5px', lineHeight: 1.5 }}>
+              {completedSessionInfo
+                ? `${completedSessionInfo.mins} min focus session recorded for ${completedSessionInfo.subject}${completedSessionInfo.topic ? ` (${completedSessionInfo.topic})` : ''}.`
+                : 'Your focus session is complete.'}
+            </p>
+            <div className="timer-actions mt-16">
+              <button
+                type="button"
+                className="timer-start-pill"
+                onClick={handleTimerReset}
+              >
+                Dismiss alarm
+              </button>
+              <button
+                type="button"
+                className="secondary-btn timer-reset-pill"
+                onClick={handleTimerStartPause}
+              >
+                Restart
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {confirmClearOpen && (
         <div className="confirm-backdrop" role="dialog" aria-modal="true">
