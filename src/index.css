@@ -1454,6 +1454,7 @@ a {
   justify-items: center;
   gap: 7px;
   flex: 1;
+  min-width: 0;
 }
 
 .week-bar {
@@ -1471,6 +1472,8 @@ a {
 .week-val {
   font-size: 9px;
   color: #afc5e3;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .notice {
@@ -1828,6 +1831,13 @@ a {
   }
   .cal-month-cell .cal-day-num {
     font-size: 13px;
+  }
+  .week-bars {
+    gap: 6px;
+    padding: 10px 0 0;
+  }
+  .week-val {
+    font-size: 8.5px;
   }
 }
 

@@ -509,7 +509,7 @@ function WeekBars({ sessions }: { sessions: FocusSession[] }) {
         const barHeight = Math.max(3, (vals[i] / max) * 78);
         return (
           <div className="week-bar-wrap" key={d}>
-            <div className="week-val">{vals[i] ? `${vals[i]}m` : ''}</div>
+            <div className="week-val">{vals[i] ? minsText(vals[i]) : ''}</div>
             <div className="week-bar" style={{ height: `${barHeight}px` }} />
             <div className="week-label">{labels[dayIndex]}</div>
           </div>
