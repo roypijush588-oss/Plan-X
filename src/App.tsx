@@ -118,6 +118,44 @@ const EXAM_CHECKLIST_ITEMS = [
   'Read the question paper calmly first',
 ];
 
+const getSlotSubjects = (slot: RoutineSlot): string[] => {
+  const text = `${slot.title} ${slot.meta}`.toLowerCase();
+  const matched = new Set<string>();
+
+  if (/\bmath(?:ematics)?\b|quantitative/.test(text)) {
+    matched.add('Mathematics');
+  }
+  if (/physical\s*(?:&\s*life\s*)?science|\bphysics\b|analytical\s*sciences?/.test(text)) {
+    matched.add('Physical Science');
+  }
+  if (/life\s*science|physical\s*&\s*life\s*science/.test(text)) {
+    matched.add('Life Science');
+  }
+  if (
+    /\bscience\b/.test(text) &&
+    !text.includes('physical science') &&
+    !text.includes('life science') &&
+    !text.includes('analytical science')
+  ) {
+    matched.add('Physical Science');
+    matched.add('Life Science');
+  }
+  if (/\bhistory\b|humanities/.test(text)) {
+    matched.add('History');
+  }
+  if (/\bgeography\b|humanities/.test(text)) {
+    matched.add('Geography');
+  }
+  if (/\bbengali\b|languages/.test(text)) {
+    matched.add('Bengali');
+  }
+  if (/\benglish\b|languages/.test(text)) {
+    matched.add('English');
+  }
+
+  return Array.from(matched);
+};
+
 const todayISO = (): string => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -1253,6 +1291,54 @@ export default function App() {
   const doneCount = state.tasks.filter((t) => t.done).length;
   const totalTasksCount = state.tasks.length;
 
+  const subjectProgressData = useMemo(() => {
+    const routineKeys = new Set<string>([`${today}:${todayDayKey}`]);
+    for (const [key, checks] of Object.entries(state.routineChecks)) {
+      if (checks && Object.values(checks).some(Boolean)) {
+        routineKeys.add(key);
+      }
+    }
+
+    return SUBJECT_PROGRESS_LIST.map((subj) => {
+      const extraTasks = state.tasks.filter((t) => t.subject === subj);
+      const extraDone = extraTasks.filter((t) => t.done).length;
+      const extraTotal = extraTasks.length;
+
+      let routineDone = 0;
+      let routineTotal = 0;
+      for (const key of routineKeys) {
+        const [, dayKeyRaw] = key.split(':');
+        const plan = WEEKLY_SYSTEM[dayKeyRaw as DayKey];
+        if (!plan) continue;
+        const checks = state.routineChecks[key] || {};
+        for (const slot of plan.slots) {
+          if (getSlotSubjects(slot).includes(subj)) {
+            routineTotal += 1;
+            if (checks[slot.id]) {
+              routineDone += 1;
+            }
+          }
+        }
+      }
+
+      const subjSessions = state.sessions.filter((s) => s.subject === subj);
+      const focusMins = subjSessions.reduce((a, s) => a + s.minutes, 0);
+      const sessionCount = subjSessions.length;
+
+      const done = extraDone + routineDone + sessionCount;
+      const total = extraTotal + routineTotal + sessionCount;
+      const percent = total ? Math.round((done / total) * 100) : 0;
+
+      return {
+        subject: subj,
+        done,
+        total,
+        percent,
+        focusMins,
+      };
+    });
+  }, [state.tasks, state.routineChecks, state.sessions, today, todayDayKey]);
+
   const filteredTasks = useMemo(() => {
     const sorted = [...state.tasks].sort((a, b) => a.date.localeCompare(b.date));
     if (taskFilter === 'today') return sorted.filter((t) => t.date === today);
@@ -2217,23 +2303,31 @@ export default function App() {
             <div className="card">
               <div className="card-title">Subject task progress</div>
               <div className="card-sub mb-17">
-                Completed extra tasks compared with planned extra tasks.
+                Completed routine blocks, extra tasks and focus sessions by subject.
               </div>
               <div className="progress-list">
-                {SUBJECT_PROGRESS_LIST.map((subj) => {
-                  const a = state.tasks.filter((t) => t.subject === subj);
-                  const d = a.filter((t) => t.done).length;
-                  const p = a.length ? Math.round((d / a.length) * 100) : 0;
-                  return (
-                    <div className="progress-row" key={subj}>
-                      <span>{subj}</span>
-                      <div className="progress-track">
-                        <div className="progress-fill" style={{ width: `${p}%` }} />
-                      </div>
-                      <span>{p}%</span>
+                {subjectProgressData.map(({ subject, done, total, percent, focusMins }) => (
+                  <div className="progress-row" key={subject}>
+                    <div className="progress-subj">
+                      <span className="progress-subj-name">{subject}</span>
+                      <span className="progress-subj-meta">
+                        {total > 0
+                          ? `${done}/${total}${focusMins > 0 ? ` · ${minsText(focusMins)}` : ''}`
+                          : 'No tasks yet'}
+                      </span>
                     </div>
-                  );
-                })}
+                    <div className="progress-track">
+                      <div
+                        className="progress-fill"
+                        style={{
+                          width: `${percent}%`,
+                          transition: 'width 0.25s ease',
+                        }}
+                      />
+                    </div>
+                    <span className="progress-pct">{percent}%</span>
+                  </div>
+                ))}
               </div>
             </div>
           </div>

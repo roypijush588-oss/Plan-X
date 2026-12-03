@@ -1392,10 +1392,37 @@ a {
 
 .progress-row {
   display: grid;
-  grid-template-columns: 105px 1fr 34px;
+  grid-template-columns: minmax(105px, 125px) 1fr 38px;
   gap: 10px;
   align-items: center;
   font-size: 11px;
+}
+
+.progress-subj {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.progress-subj-name {
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.25;
+}
+
+.progress-subj-meta {
+  font-size: 9.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.progress-pct {
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #cbd5e1;
 }
 
 .progress-track {
