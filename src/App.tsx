@@ -1520,96 +1520,56 @@ export default function App() {
             </div>
           </div>
 
-          <div className="grid two-col">
-            <div className="card">
-              <div className="card-head">
-                <div>
-                  <div className="card-title">Today&apos;s study plan</div>
-                  <div className="card-sub">
-                    {todayDayPlan.label} — {todayDayPlan.subtitle} ({todayDayPlan.selfStudyTarget})
-                  </div>
+          <div className="card">
+            <div className="card-head">
+              <div>
+                <div className="card-title">Today&apos;s study plan</div>
+                <div className="card-sub">
+                  {todayDayPlan.label} — {todayDayPlan.subtitle} ({todayDayPlan.selfStudyTarget})
                 </div>
-                <button
-                  type="button"
-                  className="text-link"
-                  onClick={() => {
-                    setSelectedDate(today);
-                    setCalendarAnchor(today);
-                    navigate('planner');
-                  }}
-                >
-                  Manage plan →
-                </button>
               </div>
-              <div className="task-list">
-                {todayOverviewSlots.length > 0 ? (
-                  todayOverviewSlots.map(({ slot, isNow }) => {
-                    const done = Boolean(todayChecks[slot.id]);
-                    return (
-                      <div key={slot.id} className={`task ${done ? 'done' : ''}`}>
-                        <input
-                          type="checkbox"
-                          checked={done}
-                          onChange={() => toggleRoutineSlot(today, todayDayKey, slot.id)}
-                          aria-label={`Mark ${slot.title} completed`}
-                        />
-                        <div className="task-main">
-                          <div className="task-name">{slot.title}</div>
-                          <div className="task-meta">
-                            {slot.start}
-                            {slot.end ? ` – ${slot.end}` : ''} · {slot.meta}
-                          </div>
-                        </div>
-                        <span className={`tag ${done || isNow ? 'teal' : ''}`}>
-                          {done ? 'Done' : isNow ? 'Now' : 'Planned'}
-                        </span>
-                      </div>
-                    );
-                  })
-                ) : (
-                  <div className="empty">
-                    No remaining blocks for today. Open Manage plan to review earlier tasks.
-                  </div>
-                )}
-              </div>
+              <button
+                type="button"
+                className="text-link"
+                onClick={() => {
+                  setSelectedDate(today);
+                  setCalendarAnchor(today);
+                  navigate('planner');
+                }}
+              >
+                Manage plan →
+              </button>
             </div>
-
-            <div className="card">
-              <div className="card-head">
-                <div>
-                  <div className="card-title">Latest board update</div>
-                  <div className="card-sub">Checked against the latest available notice.</div>
+            <div className="task-list">
+              {todayOverviewSlots.length > 0 ? (
+                todayOverviewSlots.map(({ slot, isNow }) => {
+                  const done = Boolean(todayChecks[slot.id]);
+                  return (
+                    <div key={slot.id} className={`task ${done ? 'done' : ''}`}>
+                      <input
+                        type="checkbox"
+                        checked={done}
+                        onChange={() => toggleRoutineSlot(today, todayDayKey, slot.id)}
+                        aria-label={`Mark ${slot.title} completed`}
+                      />
+                      <div className="task-main">
+                        <div className="task-name">{slot.title}</div>
+                        <div className="task-meta">
+                          {slot.start}
+                          {slot.end ? ` – ${slot.end}` : ''} · {slot.meta}
+                        </div>
+                      </div>
+                      <span className={`tag ${done || isNow ? 'teal' : ''}`}>
+                        {done ? 'Done' : isNow ? 'Now' : 'Planned'}
+                      </span>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="empty">
+                  No remaining blocks for today. Open Manage plan to review earlier tasks.
                 </div>
-                <span className="tag amber">Updated 02 Nov</span>
-              </div>
-              <div className="update-box">
-                <div className="update-date">WBBSE · MEMO 16/PRES/26</div>
-                <h3>Madhyamik 2027 exam dates revised</h3>
-                <p>
-                  The revised programme moves the main written papers to 2–16 March 2027. The earlier February dates should not be used.
-                </p>
-                <div className="update-actions">
-                  <button
-                    type="button"
-                    className="small-btn primary"
-                    onClick={() => navigate('routine')}
-                  >
-                    View revised routine
-                  </button>
-                  <a
-                    className="small-btn"
-                    href="https://wbbse.wb.gov.in/"
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={handleExternalLinkClick}
-                  >
-                    WBBSE website ↗
-                  </a>
-                </div>
-              </div>
-              <div className="notice">
-                Reminder: WBBSE&apos;s school enrolment window for Madhyamik 2027 is listed as 2–19 December 2026. This is a school-admin process; check with your school rather than submitting anything yourself.
-              </div>
+              )}
             </div>
           </div>
 
