@@ -60,12 +60,14 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never intercept Vite dev internals or workspace attachment assets
+  // Never intercept Vite dev internals, Capacitor bridge scripts, or workspace attachment assets
   if (
     url.pathname.startsWith('/@') ||
     url.pathname.startsWith('/node_modules/') ||
     url.pathname.startsWith('/src/') ||
     url.pathname.startsWith('/assets/aistudio/') ||
+    url.pathname === '/capacitor.js' ||
+    url.pathname.startsWith('/cordova') ||
     url.pathname === '/sw.js'
   ) {
     return;
