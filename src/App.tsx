@@ -12,7 +12,10 @@ import {
   Dumbbell,
   GraduationCap,
   Moon,
+  Play,
   Sparkles,
+  Square,
+  Volume2,
 } from 'lucide-react';
 import {
   DayKey,
@@ -53,16 +56,28 @@ import {
   isNativeAndroid,
   markNativeTimerSessionRecorded,
   openNativeNotificationSettings,
+  pickNativeDeviceAlarmSound,
+  previewNativeAlarmSound,
   requestNativeBatteryOptimizationExemption,
   requestNativeExactAlarmPermission,
   requestNativeNotificationPermission,
   scheduleNativeDailyReminder,
   scheduleNativeFocusTimer,
   scheduleNativeTestAlarm,
+  setNativeAlarmSound,
   setNativeMotivationalEnabled,
+  stopNativePreviewSound,
   subscribeNativeAlarmEvents,
   syncNativeTaskReminders,
 } from './utils/nativeAlarm';
+import {
+  DEMO_ALARM_SOUNDS,
+  getAlarmSoundDisplayName,
+  playWebAlarmCycle,
+  previewWebAlarmSound,
+  sanitizeAlarmSoundId,
+  stopWebAlarmPreview,
+} from './utils/alarmSounds';
 
 type PageId =
   | 'overview'
@@ -1151,6 +1166,103 @@ export default function App() {
     focusTopic: initTimer.focusTopic,
   });
 
+  const selectedAlarmSoundId = sanitizeAlarmSoundId(state.alarmSoundId);
+  const selectedAlarmSoundLabel = getAlarmSoundDisplayName(
+    selectedAlarmSoundId,
+    state.customAlarmSoundLabel
+  );
+  const [previewingSoundId, setPreviewingSoundId] = useState<string | null>(null);
+  const previewTimerRef = useRef<number | null>(null);
+
+  const stopSoundPreview = useCallback(() => {
+    if (previewTimerRef.current !== null) {
+      window.clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+    setPreviewingSoundId(null);
+    stopWebAlarmPreview();
+    if (nativeAndroid) {
+      void stopNativePreviewSound();
+    }
+  }, [nativeAndroid]);
+
+  const toggleSoundPreview = useCallback(
+    (soundId: string, customUri?: string) => {
+      if (previewingSoundId === soundId) {
+        stopSoundPreview();
+        return;
+      }
+      stopSoundPreview();
+      setPreviewingSoundId(soundId);
+
+      if (nativeAndroid) {
+        void previewNativeAlarmSound({ soundId, customUri }).then((playing) => {
+          if (!playing) {
+            setPreviewingSoundId(null);
+          }
+        });
+        previewTimerRef.current = window.setTimeout(() => {
+          setPreviewingSoundId((cur) => (cur === soundId ? null : cur));
+        }, 4100);
+        return;
+      }
+
+      previewWebAlarmSound(soundId, () => {
+        setPreviewingSoundId((cur) => (cur === soundId ? null : cur));
+      });
+    },
+    [nativeAndroid, previewingSoundId, stopSoundPreview]
+  );
+
+  const selectAlarmSound = useCallback(
+    (soundId: string, customUri?: string, customLabel?: string) => {
+      const cleanId = sanitizeAlarmSoundId(soundId);
+      setState((prev) => ({
+        ...prev,
+        alarmSoundId: cleanId,
+        customAlarmSoundUri:
+          customUri !== undefined ? customUri : prev.customAlarmSoundUri || '',
+        customAlarmSoundLabel:
+          customLabel !== undefined ? customLabel : prev.customAlarmSoundLabel || '',
+      }));
+      if (nativeAndroid) {
+        void setNativeAlarmSound({
+          soundId: cleanId,
+          customUri: customUri !== undefined ? customUri : stateRef.current.customAlarmSoundUri || '',
+          customLabel:
+            customLabel !== undefined ? customLabel : stateRef.current.customAlarmSoundLabel || '',
+        });
+      }
+      const label = getAlarmSoundDisplayName(
+        cleanId,
+        customLabel !== undefined ? customLabel : stateRef.current.customAlarmSoundLabel
+      );
+      showToast(`Alarm sound: ${label}`);
+    },
+    [nativeAndroid, showToast]
+  );
+
+  const handlePickDeviceSound = useCallback(async () => {
+    if (!nativeAndroid) return;
+    stopSoundPreview();
+    const res = await pickNativeDeviceAlarmSound();
+    if (res?.picked && res.alarmSoundId === 'device_custom') {
+      setState((prev) => ({
+        ...prev,
+        alarmSoundId: 'device_custom',
+        customAlarmSoundUri: res.customAlarmSoundUri || '',
+        customAlarmSoundLabel: res.customAlarmSoundLabel || 'Custom Phone Ringtone',
+      }));
+      showToast(`Alarm sound: ${res.customAlarmSoundLabel || 'Custom Phone Ringtone'}`);
+    }
+  }, [nativeAndroid, showToast, stopSoundPreview]);
+
+  useEffect(() => {
+    return () => {
+      stopSoundPreview();
+    };
+  }, [stopSoundPreview]);
+
   const unlockAudio = useCallback(() => {
     try {
       const AudioCtx =
@@ -1169,40 +1281,7 @@ export default function App() {
   }, []);
 
   const playTimerCompleteSound = useCallback(() => {
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
-        audioCtxRef.current = new AudioCtx();
-      }
-      const ctx = audioCtxRef.current;
-      if (ctx.state === 'suspended') {
-        ctx.resume().catch(() => {});
-      }
-
-      const notes = [523.25, 659.25, 783.99, 1046.5];
-      const now = ctx.currentTime;
-      [0, 0.7].forEach((cycleOffset) => {
-        notes.forEach((freq, idx) => {
-          const startAt = now + cycleOffset + idx * 0.11;
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(freq, startAt);
-          gain.gain.setValueAtTime(0.0001, startAt);
-          gain.gain.exponentialRampToValueAtTime(0.24, startAt + 0.02);
-          gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.48);
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.start(startAt);
-          osc.stop(startAt + 0.5);
-        });
-      });
-    } catch {
-      // Ignore audio errors on restricted devices
-    }
+    playWebAlarmCycle(stateRef.current.alarmSoundId || 'classic_chime', audioCtxRef);
   }, []);
 
   const triggerTimerVibration = useCallback(() => {
@@ -1218,6 +1297,7 @@ export default function App() {
   const stopTimerAlarm = useCallback(() => {
     setTimerAlarmActive(false);
     setNativeOverlayAlarm(null);
+    stopSoundPreview();
     if (nativeAndroid) {
       void dismissNativeAlarm();
     }
@@ -1228,16 +1308,17 @@ export default function App() {
     } catch {
       // Ignore vibration errors on unsupported browsers
     }
-  }, [nativeAndroid]);
+  }, [nativeAndroid, stopSoundPreview]);
 
   useEffect(() => {
     if (!timerAlarmActive || nativeAndroid) return;
+    stopSoundPreview();
     playTimerCompleteSound();
     triggerTimerVibration();
     const alarmId = window.setInterval(() => {
       playTimerCompleteSound();
       triggerTimerVibration();
-    }, 1800);
+    }, 2900);
     return () => {
       window.clearInterval(alarmId);
       try {
@@ -1248,7 +1329,13 @@ export default function App() {
         // Ignore
       }
     };
-  }, [timerAlarmActive, nativeAndroid, playTimerCompleteSound, triggerTimerVibration]);
+  }, [
+    timerAlarmActive,
+    nativeAndroid,
+    playTimerCompleteSound,
+    triggerTimerVibration,
+    stopSoundPreview,
+  ]);
 
   const applyNativeAlarmSync = useCallback(
     (nativeState: NativeAlarmState | null) => {
@@ -1377,6 +1464,21 @@ export default function App() {
     if (!nativeAndroid) return;
     void setNativeMotivationalEnabled(state.motivationalNotificationsEnabled !== false);
   }, [nativeAndroid, state.motivationalNotificationsEnabled]);
+
+  // Keep selected alarm sound synced with native AlarmStore
+  useEffect(() => {
+    if (!nativeAndroid) return;
+    void setNativeAlarmSound({
+      soundId: sanitizeAlarmSoundId(state.alarmSoundId),
+      customUri: state.customAlarmSoundUri || '',
+      customLabel: state.customAlarmSoundLabel || '',
+    });
+  }, [
+    nativeAndroid,
+    state.alarmSoundId,
+    state.customAlarmSoundUri,
+    state.customAlarmSoundLabel,
+  ]);
 
   // Request durable browser storage and recover progress from IndexedDB if localStorage was cleared
   useEffect(() => {
@@ -1836,6 +1938,7 @@ export default function App() {
       void scheduleNativeDailyReminder({ time: '19:00', enabled: false });
       void syncNativeTaskReminders([]);
       void setNativeMotivationalEnabled(true);
+      void setNativeAlarmSound({ soundId: 'classic_chime', customUri: '', customLabel: '' });
     }
     setState(empty);
     setConfirmClearOpen(false);
@@ -2739,6 +2842,58 @@ export default function App() {
                   placeholder="e.g. Chapter 4 revision"
                 />
               </div>
+              <div className="field mt-12">
+                <label htmlFor="focusAlarmSound">ALARM SOUND</label>
+                <div className="sound-inline-row">
+                  <select
+                    id="focusAlarmSound"
+                    value={selectedAlarmSoundId}
+                    onChange={(e) => selectAlarmSound(e.target.value)}
+                  >
+                    {DEMO_ALARM_SOUNDS.map((sound) => (
+                      <option key={sound.id} value={sound.id}>
+                        {sound.name}
+                      </option>
+                    ))}
+                    {nativeAndroid && (
+                      <option value="device_default">Phone Default Alarm</option>
+                    )}
+                    {(nativeAndroid || selectedAlarmSoundId === 'device_custom') &&
+                      Boolean(state.customAlarmSoundUri) && (
+                        <option value="device_custom">
+                          {state.customAlarmSoundLabel || 'Custom Phone Ringtone'}
+                        </option>
+                      )}
+                  </select>
+                  <button
+                    type="button"
+                    className={`sound-preview-btn ${previewingSoundId === selectedAlarmSoundId ? 'playing' : ''}`}
+                    onClick={() =>
+                      toggleSoundPreview(
+                        selectedAlarmSoundId,
+                        selectedAlarmSoundId === 'device_custom'
+                          ? state.customAlarmSoundUri
+                          : undefined
+                      )
+                    }
+                    aria-label={
+                      previewingSoundId === selectedAlarmSoundId
+                        ? `Stop ${selectedAlarmSoundLabel} preview`
+                        : `Preview ${selectedAlarmSoundLabel}`
+                    }
+                  >
+                    {previewingSoundId === selectedAlarmSoundId ? (
+                      <>
+                        <Square size={12} /> Stop
+                      </>
+                    ) : (
+                      <>
+                        <Play size={12} /> Preview
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
               <div className="today-total-wrap">
                 <div className="card-title">Today&apos;s total</div>
                 <div className="stat-value">{minsText(todaysFocusMinutes)}</div>
@@ -2964,6 +3119,172 @@ export default function App() {
                     );
                   }}
                 />
+              </div>
+              <div className="sound-picker-box">
+                <div className="sound-picker-head">
+                  <div>
+                    <div className="setting-name" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <Volume2 size={14} /> Alarm sound
+                    </div>
+                    <div className="setting-desc">
+                      Used for Focus Timer and Daily Study Alarms · Active:{' '}
+                      <strong>{selectedAlarmSoundLabel}</strong>
+                    </div>
+                  </div>
+                  {nativeAndroid && (
+                    <button
+                      type="button"
+                      className="small-btn"
+                      onClick={handlePickDeviceSound}
+                    >
+                      Choose ringtone
+                    </button>
+                  )}
+                </div>
+                <div className="sound-option-list" role="radiogroup" aria-label="Alarm sound">
+                  {DEMO_ALARM_SOUNDS.map((sound) => {
+                    const isSelected = selectedAlarmSoundId === sound.id;
+                    const isPlaying = previewingSoundId === sound.id;
+                    return (
+                      <div
+                        key={sound.id}
+                        className={`sound-option-row ${isSelected ? 'active' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={isSelected}
+                          className="sound-select-btn"
+                          onClick={() => selectAlarmSound(sound.id)}
+                        >
+                          <span className="sound-radio">
+                            {isSelected && <span className="sound-radio-dot" />}
+                          </span>
+                          <span className="sound-option-info">
+                            <span className="sound-option-title-line">
+                              <span className="sound-option-name">{sound.name}</span>
+                              <span className="sound-option-tag">{sound.badge}</span>
+                            </span>
+                            <span className="sound-option-sub">{sound.tagline}</span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className={`sound-preview-btn ${isPlaying ? 'playing' : ''}`}
+                          onClick={() => toggleSoundPreview(sound.id)}
+                          aria-label={isPlaying ? `Stop ${sound.name}` : `Preview ${sound.name}`}
+                        >
+                          {isPlaying ? (
+                            <>
+                              <Square size={11} /> Stop
+                            </>
+                          ) : (
+                            <>
+                              <Play size={11} /> Preview
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {nativeAndroid && (
+                    <div
+                      className={`sound-option-row ${selectedAlarmSoundId === 'device_default' ? 'active' : ''}`}
+                    >
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={selectedAlarmSoundId === 'device_default'}
+                        className="sound-select-btn"
+                        onClick={() => selectAlarmSound('device_default')}
+                      >
+                        <span className="sound-radio">
+                          {selectedAlarmSoundId === 'device_default' && (
+                            <span className="sound-radio-dot" />
+                          )}
+                        </span>
+                        <span className="sound-option-info">
+                          <span className="sound-option-title-line">
+                            <span className="sound-option-name">Phone Default Alarm</span>
+                            <span className="sound-option-tag">System</span>
+                          </span>
+                          <span className="sound-option-sub">
+                            Uses your Android device&apos;s default alarm tone
+                          </span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`sound-preview-btn ${previewingSoundId === 'device_default' ? 'playing' : ''}`}
+                        onClick={() => toggleSoundPreview('device_default')}
+                      >
+                        {previewingSoundId === 'device_default' ? (
+                          <>
+                            <Square size={11} /> Stop
+                          </>
+                        ) : (
+                          <>
+                            <Play size={11} /> Preview
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+                  {(nativeAndroid || selectedAlarmSoundId === 'device_custom') &&
+                    Boolean(state.customAlarmSoundUri) && (
+                      <div
+                        className={`sound-option-row ${selectedAlarmSoundId === 'device_custom' ? 'active' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={selectedAlarmSoundId === 'device_custom'}
+                          className="sound-select-btn"
+                          onClick={() =>
+                            selectAlarmSound(
+                              'device_custom',
+                              state.customAlarmSoundUri,
+                              state.customAlarmSoundLabel
+                            )
+                          }
+                        >
+                          <span className="sound-radio">
+                            {selectedAlarmSoundId === 'device_custom' && (
+                              <span className="sound-radio-dot" />
+                            )}
+                          </span>
+                          <span className="sound-option-info">
+                            <span className="sound-option-title-line">
+                              <span className="sound-option-name">
+                                {state.customAlarmSoundLabel || 'Custom Phone Ringtone'}
+                              </span>
+                              <span className="sound-option-tag">Phone</span>
+                            </span>
+                            <span className="sound-option-sub">
+                              Selected from device ringtones
+                            </span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className={`sound-preview-btn ${previewingSoundId === 'device_custom' ? 'playing' : ''}`}
+                          onClick={() =>
+                            toggleSoundPreview('device_custom', state.customAlarmSoundUri)
+                          }
+                        >
+                          {previewingSoundId === 'device_custom' ? (
+                            <>
+                              <Square size={11} /> Stop
+                            </>
+                          ) : (
+                            <>
+                              <Play size={11} /> Preview
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+                </div>
               </div>
               <div className="update-actions mt-12">
                 <button

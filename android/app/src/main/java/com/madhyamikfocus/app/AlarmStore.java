@@ -40,6 +40,10 @@ public final class AlarmStore {
     private static final String KEY_MOTIVATIONAL_RECENT_INDICES = "motivational_recent_indices";
     private static final String KEY_MOTIVATIONAL_CYCLE_INDEX = "motivational_cycle_index";
 
+    private static final String KEY_ALARM_SOUND_ID = "alarm_sound_id";
+    private static final String KEY_CUSTOM_ALARM_SOUND_URI = "custom_alarm_sound_uri";
+    private static final String KEY_CUSTOM_ALARM_SOUND_LABEL = "custom_alarm_sound_label";
+
     public static final class ScheduledTaskItem {
         public long id;
         public String title;
@@ -333,5 +337,34 @@ public final class AlarmStore {
 
     public static void setMotivationalCycleIndex(Context context, int cycle) {
         getPrefs(context).edit().putInt(KEY_MOTIVATIONAL_CYCLE_INDEX, cycle).commit();
+    }
+
+    public static void setAlarmSound(
+        Context context,
+        String soundId,
+        String customUri,
+        String customLabel
+    ) {
+        String cleanId = (soundId != null && !soundId.trim().isEmpty())
+            ? soundId.trim()
+            : AlarmNotificationHelper.SOUND_CLASSIC_CHIME;
+        getPrefs(context)
+            .edit()
+            .putString(KEY_ALARM_SOUND_ID, cleanId)
+            .putString(KEY_CUSTOM_ALARM_SOUND_URI, customUri != null ? customUri : "")
+            .putString(KEY_CUSTOM_ALARM_SOUND_LABEL, customLabel != null ? customLabel : "")
+            .commit();
+    }
+
+    public static String getAlarmSoundId(Context context) {
+        return getPrefs(context).getString(KEY_ALARM_SOUND_ID, AlarmNotificationHelper.SOUND_CLASSIC_CHIME);
+    }
+
+    public static String getCustomAlarmSoundUri(Context context) {
+        return getPrefs(context).getString(KEY_CUSTOM_ALARM_SOUND_URI, "");
+    }
+
+    public static String getCustomAlarmSoundLabel(Context context) {
+        return getPrefs(context).getString(KEY_CUSTOM_ALARM_SOUND_LABEL, "");
     }
 }

@@ -11734,6 +11734,16 @@ var Moon = createLucideIcon("moon", [["path", {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Play = createLucideIcon("play", [["path", {
+	d: "M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z",
+	key: "10ikf1"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Sparkles = createLucideIcon("sparkles", [
 	["path", {
 		d: "M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z",
@@ -11760,6 +11770,20 @@ var Sparkles = createLucideIcon("sparkles", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Square = createLucideIcon("square", [["rect", {
+	width: "18",
+	height: "18",
+	x: "3",
+	y: "3",
+	rx: "2",
+	key: "afitv7"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var TriangleAlert = createLucideIcon("triangle-alert", [
 	["path", {
 		d: "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3",
@@ -11772,6 +11796,26 @@ var TriangleAlert = createLucideIcon("triangle-alert", [
 	["path", {
 		d: "M12 17h.01",
 		key: "p32p05"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Volume2 = createLucideIcon("volume-2", [
+	["path", {
+		d: "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z",
+		key: "uqj9uw"
+	}],
+	["path", {
+		d: "M16 9a5 5 0 0 1 0 6",
+		key: "1q6k2b"
+	}],
+	["path", {
+		d: "M19.364 18.364a9 9 0 0 0 0-12.728",
+		key: "ijwkga"
 	}]
 ]);
 // src/data/studySystem.ts
@@ -12781,6 +12825,9 @@ var createEmptyAppState = () => ({
 	routineChecks: {},
 	reminderTime: "19:00",
 	motivationalNotificationsEnabled: true,
+	alarmSoundId: "classic_chime",
+	customAlarmSoundUri: "",
+	customAlarmSoundLabel: "",
 	examChecklist: {}
 });
 var isPlainObject = (val) => Boolean(val) && typeof val === "object" && !Array.isArray(val);
@@ -12862,12 +12909,18 @@ var normalizeAppState = (raw) => {
 	if ("examChecklist" in raw && raw.examChecklist !== void 0 && !isPlainObject(raw.examChecklist)) return null;
 	const reminderRaw = typeof raw.reminderTime === "string" && /^\d{2}:\d{2}$/.test(raw.reminderTime) ? raw.reminderTime : "19:00";
 	const motivationalNotificationsEnabled = typeof raw.motivationalNotificationsEnabled === "boolean" ? raw.motivationalNotificationsEnabled : true;
+	const alarmSoundId = typeof raw.alarmSoundId === "string" && raw.alarmSoundId.trim() ? raw.alarmSoundId.trim() : "classic_chime";
+	const customAlarmSoundUri = typeof raw.customAlarmSoundUri === "string" ? raw.customAlarmSoundUri.trim() : "";
+	const customAlarmSoundLabel = typeof raw.customAlarmSoundLabel === "string" ? raw.customAlarmSoundLabel.trim() : "";
 	return {
 		tasks: sanitizeTasks(raw.tasks),
 		sessions: sanitizeSessions(raw.sessions),
 		routineChecks: sanitizeRoutineChecks(raw.routineChecks),
 		reminderTime: reminderRaw,
 		motivationalNotificationsEnabled,
+		alarmSoundId,
+		customAlarmSoundUri,
+		customAlarmSoundLabel,
 		examChecklist: sanitizeExamChecklist(raw.examChecklist)
 	};
 };
@@ -12875,6 +12928,8 @@ var hasMeaningfulAppData = (state) => {
 	if (state.tasks.length > 0 || state.sessions.length > 0) return true;
 	if (state.reminderTime && state.reminderTime !== "19:00") return true;
 	if (state.motivationalNotificationsEnabled === false) return true;
+	if (state.alarmSoundId && state.alarmSoundId !== "classic_chime") return true;
+	if (state.customAlarmSoundUri) return true;
 	for (const dayChecks of Object.values(state.routineChecks)) if (dayChecks && Object.values(dayChecks).some(Boolean)) return true;
 	if (state.examChecklist && Object.values(state.examChecklist).some(Boolean)) return true;
 	return false;
@@ -13061,6 +13116,9 @@ var mergeAppStates = (base, extra) => {
 		routineChecks,
 		reminderTime: extra.reminderTime !== "19:00" ? extra.reminderTime : base.reminderTime,
 		motivationalNotificationsEnabled: typeof extra.motivationalNotificationsEnabled === "boolean" ? extra.motivationalNotificationsEnabled : base.motivationalNotificationsEnabled ?? true,
+		alarmSoundId: extra.alarmSoundId && extra.alarmSoundId !== "classic_chime" ? extra.alarmSoundId : base.alarmSoundId || "classic_chime",
+		customAlarmSoundUri: extra.customAlarmSoundUri || base.customAlarmSoundUri || "",
+		customAlarmSoundLabel: extra.customAlarmSoundLabel || base.customAlarmSoundLabel || "",
 		examChecklist: {
 			...base.examChecklist || {},
 			...extra.examChecklist || {}
@@ -13694,6 +13752,37 @@ var scheduleNativeTestAlarm = async (delaySeconds = 5, mode = "alarm") => {
 		return null;
 	}
 };
+var setNativeAlarmSound = async (options) => {
+	if (!isNativeAndroid()) return null;
+	try {
+		return await StudyAlarm.setAlarmSound(options);
+	} catch {
+		return null;
+	}
+};
+var previewNativeAlarmSound = async (options) => {
+	if (!isNativeAndroid()) return false;
+	try {
+		const res = await StudyAlarm.previewAlarmSound(options);
+		return Boolean(res?.playing);
+	} catch {
+		return false;
+	}
+};
+var stopNativePreviewSound = async () => {
+	if (!isNativeAndroid()) return;
+	try {
+		await StudyAlarm.stopPreviewSound();
+	} catch {}
+};
+var pickNativeDeviceAlarmSound = async () => {
+	if (!isNativeAndroid()) return null;
+	try {
+		return await StudyAlarm.pickDeviceAlarmSound();
+	} catch {
+		return null;
+	}
+};
 var subscribeNativeAlarmEvents = (onEvent, onSync) => {
 	if (!isNativeAndroid()) return () => {};
 	let disposed = false;
@@ -13716,6 +13805,245 @@ var subscribeNativeAlarmEvents = (onEvent, onSync) => {
 		disposed = true;
 		for (const h of handles) h.remove();
 	};
+};
+// src/utils/alarmSounds.ts
+var DEFAULT_ALARM_SOUND_ID = "classic_chime";
+var DEMO_ALARM_SOUNDS = [
+	{
+		id: "classic_chime",
+		name: "Classic Chime",
+		tagline: "Bright rising major chime",
+		badge: "Default",
+		wavUrl: "/sounds/alarm_classic_chime.wav"
+	},
+	{
+		id: "radar_pulse",
+		name: "Radar Pulse",
+		tagline: "Crisp smartphone beacon pulse",
+		badge: "Popular",
+		wavUrl: "/sounds/alarm_radar_pulse.wav"
+	},
+	{
+		id: "sunrise_marimba",
+		name: "Morning Marimba",
+		tagline: "Warm melodic marimba tune",
+		badge: "Popular",
+		wavUrl: "/sounds/alarm_sunrise_marimba.wav"
+	},
+	{
+		id: "crystal_bell",
+		name: "Zen Temple Bell",
+		tagline: "Calm resonant focus bell",
+		badge: "Calm",
+		wavUrl: "/sounds/alarm_crystal_bell.wav"
+	},
+	{
+		id: "digital_beep",
+		name: "Digital Watch",
+		tagline: "Classic retro double-beep alarm",
+		badge: "Crisp",
+		wavUrl: "/sounds/alarm_digital_beep.wav"
+	},
+	{
+		id: "galaxy_harp",
+		name: "Cosmic Harp",
+		tagline: "Airy pentatonic shimmer chime",
+		badge: "Gentle",
+		wavUrl: "/sounds/alarm_galaxy_harp.wav"
+	}
+];
+var VALID_SOUND_IDS = /* @__PURE__ */ new Set([
+	...DEMO_ALARM_SOUNDS.map((s) => s.id),
+	"device_default",
+	"device_custom"
+]);
+var sanitizeAlarmSoundId = (value) => {
+	if (typeof value === "string" && VALID_SOUND_IDS.has(value)) return value;
+	return DEFAULT_ALARM_SOUND_ID;
+};
+var getDemoSoundOption = (soundId) => {
+	return DEMO_ALARM_SOUNDS.find((s) => s.id === soundId) || DEMO_ALARM_SOUNDS[0];
+};
+var getAlarmSoundDisplayName = (soundId, customLabel) => {
+	if (soundId === "device_default") return "Phone Default Alarm";
+	if (soundId === "device_custom") return customLabel?.trim() ? customLabel.trim() : "Custom Phone Ringtone";
+	return getDemoSoundOption(soundId || "classic_chime").name;
+};
+var activeAudioEl = null;
+var previewStopTimer = null;
+var sharedFallbackCtx = null;
+var getOrCreateAudioCtx = (externalRef) => {
+	try {
+		const AudioCtx = window.AudioContext || window.webkitAudioContext;
+		if (!AudioCtx) return null;
+		if (externalRef) {
+			if (!externalRef.current || externalRef.current.state === "closed") externalRef.current = new AudioCtx();
+			if (externalRef.current.state === "suspended") externalRef.current.resume().catch(() => {});
+			return externalRef.current;
+		}
+		if (!sharedFallbackCtx || sharedFallbackCtx.state === "closed") sharedFallbackCtx = new AudioCtx();
+		if (sharedFallbackCtx.state === "suspended") sharedFallbackCtx.resume().catch(() => {});
+		return sharedFallbackCtx;
+	} catch {
+		return null;
+	}
+};
+var playSynthAlarmPhrase = (soundId, externalRef) => {
+	const ctx = getOrCreateAudioCtx(externalRef);
+	if (!ctx) return;
+	const now = ctx.currentTime;
+	const playTone = (offset, freq, dur, type = "sine", peak = .22) => {
+		const startAt = now + offset;
+		const osc = ctx.createOscillator();
+		const gain = ctx.createGain();
+		osc.type = type;
+		osc.frequency.setValueAtTime(freq, startAt);
+		gain.gain.setValueAtTime(1e-4, startAt);
+		gain.gain.exponentialRampToValueAtTime(peak, startAt + .015);
+		gain.gain.exponentialRampToValueAtTime(1e-4, startAt + dur);
+		osc.connect(gain);
+		gain.connect(ctx.destination);
+		osc.start(startAt);
+		osc.stop(startAt + dur + .02);
+	};
+	switch (soundId) {
+		case "radar_pulse":
+			[
+				[
+					0,
+					880,
+					.18
+				],
+				[
+					.18,
+					880,
+					.18
+				],
+				[
+					.36,
+					880,
+					.18
+				],
+				[
+					.56,
+					1318.5,
+					.42
+				]
+			].forEach(([off, f, d]) => playTone(off, f, d, "triangle", .24));
+			break;
+		case "sunrise_marimba":
+			[
+				[
+					0,
+					392,
+					.24
+				],
+				[
+					.18,
+					493.88,
+					.24
+				],
+				[
+					.36,
+					587.33,
+					.28
+				],
+				[
+					.56,
+					783.99,
+					.45
+				]
+			].forEach(([off, f, d]) => playTone(off, f, d, "sine", .26));
+			break;
+		case "crystal_bell":
+			playTone(0, 587.33, 1.4, "sine", .26);
+			playTone(0, 1174.66, .9, "sine", .1);
+			playTone(.7, 880, 1, "sine", .18);
+			break;
+		case "digital_beep":
+			[
+				0,
+				.12,
+				.3,
+				.42,
+				.84,
+				.96,
+				1.14,
+				1.26
+			].forEach((off) => playTone(off, 2048, .075, "square", .14));
+			break;
+		case "galaxy_harp":
+			[
+				523.25,
+				587.33,
+				659.25,
+				783.99,
+				1046.5
+			].forEach((f, idx) => playTone(idx * .13, f, .65, "sine", .2));
+			break;
+		default: [
+			523.25,
+			659.25,
+			783.99,
+			1046.5
+		].forEach((f, idx) => {
+			playTone(idx * .11, f, .48, "sine", .24);
+			playTone(.7 + idx * .11, f, .48, "sine", .18);
+		});
+	}
+};
+var stopWebAlarmPreview = () => {
+	if (previewStopTimer !== null) {
+		window.clearTimeout(previewStopTimer);
+		previewStopTimer = null;
+	}
+	if (activeAudioEl) {
+		try {
+			activeAudioEl.pause();
+			activeAudioEl.currentTime = 0;
+		} catch {}
+		activeAudioEl.onended = null;
+		activeAudioEl.onerror = null;
+		activeAudioEl = null;
+	}
+};
+var previewWebAlarmSound = (soundId, onEnded) => {
+	stopWebAlarmPreview();
+	const option = getDemoSoundOption(soundId);
+	const finish = () => {
+		stopWebAlarmPreview();
+		onEnded?.();
+	};
+	try {
+		const audio = new Audio(option.wavUrl);
+		activeAudioEl = audio;
+		audio.onended = finish;
+		audio.onerror = () => {
+			playSynthAlarmPhrase(option.id);
+			previewStopTimer = window.setTimeout(finish, 2200);
+		};
+		previewStopTimer = window.setTimeout(finish, 3600);
+		audio.play().catch(() => {
+			playSynthAlarmPhrase(option.id);
+		});
+	} catch {
+		playSynthAlarmPhrase(option.id);
+		previewStopTimer = window.setTimeout(finish, 2200);
+	}
+};
+var playWebAlarmCycle = (soundId, audioCtxRef) => {
+	const option = getDemoSoundOption(soundId);
+	try {
+		const audio = new Audio(option.wavUrl);
+		audio.onerror = () => {
+			playSynthAlarmPhrase(option.id, audioCtxRef);
+		};
+		audio.play().catch(() => {
+			playSynthAlarmPhrase(option.id, audioCtxRef);
+		});
+	} catch {
+		playSynthAlarmPhrase(option.id, audioCtxRef);
+	}
 };
 // node_modules/react/cjs/react-jsx-runtime.production.js
 /**
@@ -14614,6 +14942,85 @@ function App() {
 		focusSubject: initTimer.focusSubject,
 		focusTopic: initTimer.focusTopic
 	});
+	const selectedAlarmSoundId = sanitizeAlarmSoundId(state.alarmSoundId);
+	const selectedAlarmSoundLabel = getAlarmSoundDisplayName(selectedAlarmSoundId, state.customAlarmSoundLabel);
+	const [previewingSoundId, setPreviewingSoundId] = (0, import_react.useState)(null);
+	const previewTimerRef = (0, import_react.useRef)(null);
+	const stopSoundPreview = (0, import_react.useCallback)(() => {
+		if (previewTimerRef.current !== null) {
+			window.clearTimeout(previewTimerRef.current);
+			previewTimerRef.current = null;
+		}
+		setPreviewingSoundId(null);
+		stopWebAlarmPreview();
+		if (nativeAndroid) stopNativePreviewSound();
+	}, [nativeAndroid]);
+	const toggleSoundPreview = (0, import_react.useCallback)((soundId, customUri) => {
+		if (previewingSoundId === soundId) {
+			stopSoundPreview();
+			return;
+		}
+		stopSoundPreview();
+		setPreviewingSoundId(soundId);
+		if (nativeAndroid) {
+			previewNativeAlarmSound({
+				soundId,
+				customUri
+			}).then((playing) => {
+				if (!playing) setPreviewingSoundId(null);
+			});
+			previewTimerRef.current = window.setTimeout(() => {
+				setPreviewingSoundId((cur) => cur === soundId ? null : cur);
+			}, 4100);
+			return;
+		}
+		previewWebAlarmSound(soundId, () => {
+			setPreviewingSoundId((cur) => cur === soundId ? null : cur);
+		});
+	}, [
+		nativeAndroid,
+		previewingSoundId,
+		stopSoundPreview
+	]);
+	const selectAlarmSound = (0, import_react.useCallback)((soundId, customUri, customLabel) => {
+		const cleanId = sanitizeAlarmSoundId(soundId);
+		setState((prev) => ({
+			...prev,
+			alarmSoundId: cleanId,
+			customAlarmSoundUri: customUri !== void 0 ? customUri : prev.customAlarmSoundUri || "",
+			customAlarmSoundLabel: customLabel !== void 0 ? customLabel : prev.customAlarmSoundLabel || ""
+		}));
+		if (nativeAndroid) setNativeAlarmSound({
+			soundId: cleanId,
+			customUri: customUri !== void 0 ? customUri : stateRef.current.customAlarmSoundUri || "",
+			customLabel: customLabel !== void 0 ? customLabel : stateRef.current.customAlarmSoundLabel || ""
+		});
+		const label = getAlarmSoundDisplayName(cleanId, customLabel !== void 0 ? customLabel : stateRef.current.customAlarmSoundLabel);
+		showToast(`Alarm sound: ${label}`);
+	}, [nativeAndroid, showToast]);
+	const handlePickDeviceSound = (0, import_react.useCallback)(async () => {
+		if (!nativeAndroid) return;
+		stopSoundPreview();
+		const res = await pickNativeDeviceAlarmSound();
+		if (res?.picked && res.alarmSoundId === "device_custom") {
+			setState((prev) => ({
+				...prev,
+				alarmSoundId: "device_custom",
+				customAlarmSoundUri: res.customAlarmSoundUri || "",
+				customAlarmSoundLabel: res.customAlarmSoundLabel || "Custom Phone Ringtone"
+			}));
+			showToast(`Alarm sound: ${res.customAlarmSoundLabel || "Custom Phone Ringtone"}`);
+		}
+	}, [
+		nativeAndroid,
+		showToast,
+		stopSoundPreview
+	]);
+	(0, import_react.useEffect)(() => {
+		return () => {
+			stopSoundPreview();
+		};
+	}, [stopSoundPreview]);
 	const unlockAudio = (0, import_react.useCallback)(() => {
 		try {
 			const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -14623,36 +15030,7 @@ function App() {
 		} catch {}
 	}, []);
 	const playTimerCompleteSound = (0, import_react.useCallback)(() => {
-		try {
-			const AudioCtx = window.AudioContext || window.webkitAudioContext;
-			if (!AudioCtx) return;
-			if (!audioCtxRef.current || audioCtxRef.current.state === "closed") audioCtxRef.current = new AudioCtx();
-			const ctx = audioCtxRef.current;
-			if (ctx.state === "suspended") ctx.resume().catch(() => {});
-			const notes = [
-				523.25,
-				659.25,
-				783.99,
-				1046.5
-			];
-			const now = ctx.currentTime;
-			[0, .7].forEach((cycleOffset) => {
-				notes.forEach((freq, idx) => {
-					const startAt = now + cycleOffset + idx * .11;
-					const osc = ctx.createOscillator();
-					const gain = ctx.createGain();
-					osc.type = "sine";
-					osc.frequency.setValueAtTime(freq, startAt);
-					gain.gain.setValueAtTime(1e-4, startAt);
-					gain.gain.exponentialRampToValueAtTime(.24, startAt + .02);
-					gain.gain.exponentialRampToValueAtTime(1e-4, startAt + .48);
-					osc.connect(gain);
-					gain.connect(ctx.destination);
-					osc.start(startAt);
-					osc.stop(startAt + .5);
-				});
-			});
-		} catch {}
+		playWebAlarmCycle(stateRef.current.alarmSoundId || "classic_chime", audioCtxRef);
 	}, []);
 	const triggerTimerVibration = (0, import_react.useCallback)(() => {
 		try {
@@ -14668,19 +15046,21 @@ function App() {
 	const stopTimerAlarm = (0, import_react.useCallback)(() => {
 		setTimerAlarmActive(false);
 		setNativeOverlayAlarm(null);
+		stopSoundPreview();
 		if (nativeAndroid) dismissNativeAlarm();
 		try {
 			if ("vibrate" in navigator && typeof navigator.vibrate === "function") navigator.vibrate(0);
 		} catch {}
-	}, [nativeAndroid]);
+	}, [nativeAndroid, stopSoundPreview]);
 	(0, import_react.useEffect)(() => {
 		if (!timerAlarmActive || nativeAndroid) return;
+		stopSoundPreview();
 		playTimerCompleteSound();
 		triggerTimerVibration();
 		const alarmId = window.setInterval(() => {
 			playTimerCompleteSound();
 			triggerTimerVibration();
-		}, 1800);
+		}, 2900);
 		return () => {
 			window.clearInterval(alarmId);
 			try {
@@ -14691,7 +15071,8 @@ function App() {
 		timerAlarmActive,
 		nativeAndroid,
 		playTimerCompleteSound,
-		triggerTimerVibration
+		triggerTimerVibration,
+		stopSoundPreview
 	]);
 	const applyNativeAlarmSync = (0, import_react.useCallback)((nativeState) => {
 		if (!nativeState) return;
@@ -14794,6 +15175,19 @@ function App() {
 		if (!nativeAndroid) return;
 		setNativeMotivationalEnabled(state.motivationalNotificationsEnabled !== false);
 	}, [nativeAndroid, state.motivationalNotificationsEnabled]);
+	(0, import_react.useEffect)(() => {
+		if (!nativeAndroid) return;
+		setNativeAlarmSound({
+			soundId: sanitizeAlarmSoundId(state.alarmSoundId),
+			customUri: state.customAlarmSoundUri || "",
+			customLabel: state.customAlarmSoundLabel || ""
+		});
+	}, [
+		nativeAndroid,
+		state.alarmSoundId,
+		state.customAlarmSoundUri,
+		state.customAlarmSoundLabel
+	]);
 	(0, import_react.useEffect)(() => {
 		let cancelled = false;
 		if (initialLoadRef.current?.recoveredFromBackup) showToast("Study progress restored from local backup");
@@ -15159,6 +15553,11 @@ function App() {
 			});
 			syncNativeTaskReminders([]);
 			setNativeMotivationalEnabled(true);
+			setNativeAlarmSound({
+				soundId: "classic_chime",
+				customUri: "",
+				customLabel: ""
+			});
 		}
 		setState(empty);
 		setConfirmClearOpen(false);
@@ -16326,6 +16725,40 @@ function App() {
 											})]
 										}),
 										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "field mt-12",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+												htmlFor: "focusAlarmSound",
+												children: "ALARM SOUND"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "sound-inline-row",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
+													id: "focusAlarmSound",
+													value: selectedAlarmSoundId,
+													onChange: (e) => selectAlarmSound(e.target.value),
+													children: [
+														DEMO_ALARM_SOUNDS.map((sound) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+															value: sound.id,
+															children: sound.name
+														}, sound.id)),
+														nativeAndroid && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+															value: "device_default",
+															children: "Phone Default Alarm"
+														}),
+														(nativeAndroid || selectedAlarmSoundId === "device_custom") && Boolean(state.customAlarmSoundUri) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+															value: "device_custom",
+															children: state.customAlarmSoundLabel || "Custom Phone Ringtone"
+														})
+													]
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													className: `sound-preview-btn ${previewingSoundId === selectedAlarmSoundId ? "playing" : ""}`,
+													onClick: () => toggleSoundPreview(selectedAlarmSoundId, selectedAlarmSoundId === "device_custom" ? state.customAlarmSoundUri : void 0),
+													"aria-label": previewingSoundId === selectedAlarmSoundId ? `Stop ${selectedAlarmSoundLabel} preview` : `Preview ${selectedAlarmSoundLabel}`,
+													children: previewingSoundId === selectedAlarmSoundId ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Square, { size: 12 }), " Stop"] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, { size: 12 }), " Preview"] })
+												})]
+											})]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 											className: "today-total-wrap",
 											children: [
 												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
@@ -16661,6 +17094,146 @@ function App() {
 													if (nativeAndroid) setNativeMotivationalEnabled(enabled);
 													showToast(enabled ? "Motivational reminders enabled" : "Motivational reminders paused");
 												}
+											})]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "sound-picker-box",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "sound-picker-head",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "setting-name",
+													style: {
+														display: "flex",
+														alignItems: "center",
+														gap: "6px"
+													},
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Volume2, { size: 14 }), " Alarm sound"]
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "setting-desc",
+													children: [
+														"Used for Focus Timer and Daily Study Alarms · Active:",
+														" ",
+														/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: selectedAlarmSoundLabel })
+													]
+												})] }), nativeAndroid && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													className: "small-btn",
+													onClick: handlePickDeviceSound,
+													children: "Choose ringtone"
+												})]
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "sound-option-list",
+												role: "radiogroup",
+												"aria-label": "Alarm sound",
+												children: [
+													DEMO_ALARM_SOUNDS.map((sound) => {
+														const isSelected = selectedAlarmSoundId === sound.id;
+														const isPlaying = previewingSoundId === sound.id;
+														return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+															className: `sound-option-row ${isSelected ? "active" : ""}`,
+															children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+																type: "button",
+																role: "radio",
+																"aria-checked": isSelected,
+																className: "sound-select-btn",
+																onClick: () => selectAlarmSound(sound.id),
+																children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+																	className: "sound-radio",
+																	children: isSelected && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "sound-radio-dot" })
+																}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+																	className: "sound-option-info",
+																	children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+																		className: "sound-option-title-line",
+																		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+																			className: "sound-option-name",
+																			children: sound.name
+																		}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+																			className: "sound-option-tag",
+																			children: sound.badge
+																		})]
+																	}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+																		className: "sound-option-sub",
+																		children: sound.tagline
+																	})]
+																})]
+															}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+																type: "button",
+																className: `sound-preview-btn ${isPlaying ? "playing" : ""}`,
+																onClick: () => toggleSoundPreview(sound.id),
+																"aria-label": isPlaying ? `Stop ${sound.name}` : `Preview ${sound.name}`,
+																children: isPlaying ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Square, { size: 11 }), " Stop"] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, { size: 11 }), " Preview"] })
+															})]
+														}, sound.id);
+													}),
+													nativeAndroid && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+														className: `sound-option-row ${selectedAlarmSoundId === "device_default" ? "active" : ""}`,
+														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+															type: "button",
+															role: "radio",
+															"aria-checked": selectedAlarmSoundId === "device_default",
+															className: "sound-select-btn",
+															onClick: () => selectAlarmSound("device_default"),
+															children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+																className: "sound-radio",
+																children: selectedAlarmSoundId === "device_default" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "sound-radio-dot" })
+															}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+																className: "sound-option-info",
+																children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+																	className: "sound-option-title-line",
+																	children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+																		className: "sound-option-name",
+																		children: "Phone Default Alarm"
+																	}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+																		className: "sound-option-tag",
+																		children: "System"
+																	})]
+																}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+																	className: "sound-option-sub",
+																	children: "Uses your Android device's default alarm tone"
+																})]
+															})]
+														}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+															type: "button",
+															className: `sound-preview-btn ${previewingSoundId === "device_default" ? "playing" : ""}`,
+															onClick: () => toggleSoundPreview("device_default"),
+															children: previewingSoundId === "device_default" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Square, { size: 11 }), " Stop"] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, { size: 11 }), " Preview"] })
+														})]
+													}),
+													(nativeAndroid || selectedAlarmSoundId === "device_custom") && Boolean(state.customAlarmSoundUri) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+														className: `sound-option-row ${selectedAlarmSoundId === "device_custom" ? "active" : ""}`,
+														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+															type: "button",
+															role: "radio",
+															"aria-checked": selectedAlarmSoundId === "device_custom",
+															className: "sound-select-btn",
+															onClick: () => selectAlarmSound("device_custom", state.customAlarmSoundUri, state.customAlarmSoundLabel),
+															children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+																className: "sound-radio",
+																children: selectedAlarmSoundId === "device_custom" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "sound-radio-dot" })
+															}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+																className: "sound-option-info",
+																children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+																	className: "sound-option-title-line",
+																	children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+																		className: "sound-option-name",
+																		children: state.customAlarmSoundLabel || "Custom Phone Ringtone"
+																	}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+																		className: "sound-option-tag",
+																		children: "Phone"
+																	})]
+																}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+																	className: "sound-option-sub",
+																	children: "Selected from device ringtones"
+																})]
+															})]
+														}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+															type: "button",
+															className: `sound-preview-btn ${previewingSoundId === "device_custom" ? "playing" : ""}`,
+															onClick: () => toggleSoundPreview("device_custom", state.customAlarmSoundUri),
+															children: previewingSoundId === "device_custom" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Square, { size: 11 }), " Stop"] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, { size: 11 }), " Preview"] })
+														})]
+													})
+												]
 											})]
 										}),
 										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {

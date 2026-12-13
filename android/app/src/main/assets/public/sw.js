@@ -1,17 +1,23 @@
 const CACHE_PREFIX = 'madhyamik-focus-';
-const CACHE_VERSION = 'v2-ac0d2e1ced';
+const CACHE_VERSION = 'v2-74a3e7566b';
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 
 const PRECACHE_URLS = [
   "/",
   "/apple-touch-icon.png",
-  "/assets/index-Dtos8gGt.css",
-  "/assets/index-mn-98IGf.js",
+  "/assets/index-3CsBq_HX.js",
+  "/assets/index-BcHIRtho.css",
   "/icon-192.png",
   "/icon-512.png",
   "/icon.svg",
   "/index.html",
-  "/manifest.json"
+  "/manifest.json",
+  "/sounds/alarm_classic_chime.wav",
+  "/sounds/alarm_crystal_bell.wav",
+  "/sounds/alarm_digital_beep.wav",
+  "/sounds/alarm_galaxy_harp.wav",
+  "/sounds/alarm_radar_pulse.wav",
+  "/sounds/alarm_sunrise_marimba.wav"
 ];
 
 self.addEventListener('install', (event) => {

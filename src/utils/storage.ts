@@ -22,6 +22,9 @@ export interface AppState {
   routineChecks: Record<string, Record<string, boolean>>;
   reminderTime: string;
   motivationalNotificationsEnabled?: boolean;
+  alarmSoundId?: string;
+  customAlarmSoundUri?: string;
+  customAlarmSoundLabel?: string;
   examChecklist?: Record<string, boolean>;
 }
 
@@ -52,6 +55,9 @@ export const createEmptyAppState = (): AppState => ({
   routineChecks: {},
   reminderTime: '19:00',
   motivationalNotificationsEnabled: true,
+  alarmSoundId: 'classic_chime',
+  customAlarmSoundUri: '',
+  customAlarmSoundLabel: '',
   examChecklist: {},
 });
 
@@ -208,12 +214,26 @@ export const normalizeAppState = (raw: unknown): AppState | null => {
       ? raw.motivationalNotificationsEnabled
       : true;
 
+  const alarmSoundId =
+    typeof raw.alarmSoundId === 'string' && raw.alarmSoundId.trim()
+      ? raw.alarmSoundId.trim()
+      : 'classic_chime';
+
+  const customAlarmSoundUri =
+    typeof raw.customAlarmSoundUri === 'string' ? raw.customAlarmSoundUri.trim() : '';
+
+  const customAlarmSoundLabel =
+    typeof raw.customAlarmSoundLabel === 'string' ? raw.customAlarmSoundLabel.trim() : '';
+
   return {
     tasks: sanitizeTasks(raw.tasks),
     sessions: sanitizeSessions(raw.sessions),
     routineChecks: sanitizeRoutineChecks(raw.routineChecks),
     reminderTime: reminderRaw,
     motivationalNotificationsEnabled,
+    alarmSoundId,
+    customAlarmSoundUri,
+    customAlarmSoundLabel,
     examChecklist: sanitizeExamChecklist(raw.examChecklist),
   };
 };
@@ -222,6 +242,8 @@ export const hasMeaningfulAppData = (state: AppState): boolean => {
   if (state.tasks.length > 0 || state.sessions.length > 0) return true;
   if (state.reminderTime && state.reminderTime !== '19:00') return true;
   if (state.motivationalNotificationsEnabled === false) return true;
+  if (state.alarmSoundId && state.alarmSoundId !== 'classic_chime') return true;
+  if (state.customAlarmSoundUri) return true;
   for (const dayChecks of Object.values(state.routineChecks)) {
     if (dayChecks && Object.values(dayChecks).some(Boolean)) return true;
   }
@@ -472,6 +494,12 @@ export const mergeAppStates = (base: AppState, extra: AppState): AppState => {
       typeof extra.motivationalNotificationsEnabled === 'boolean'
         ? extra.motivationalNotificationsEnabled
         : (base.motivationalNotificationsEnabled ?? true),
+    alarmSoundId:
+      extra.alarmSoundId && extra.alarmSoundId !== 'classic_chime'
+        ? extra.alarmSoundId
+        : (base.alarmSoundId || 'classic_chime'),
+    customAlarmSoundUri: extra.customAlarmSoundUri || base.customAlarmSoundUri || '',
+    customAlarmSoundLabel: extra.customAlarmSoundLabel || base.customAlarmSoundLabel || '',
     examChecklist: { ...(base.examChecklist || {}), ...(extra.examChecklist || {}) },
   };
 };

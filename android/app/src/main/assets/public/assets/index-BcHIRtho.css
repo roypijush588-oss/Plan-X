@@ -1954,6 +1954,151 @@ a {
   font-size: 10px;
 }
 
+.sound-picker-box {
+  border: 1px solid var(--line);
+  background: #ffffff06;
+  border-radius: 14px;
+  margin-top: 14px;
+  padding: 13px;
+}
+
+.sound-picker-head {
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  display: flex;
+}
+
+.sound-option-list {
+  gap: 7px;
+  display: grid;
+}
+
+.sound-option-row {
+  background: #0912218c;
+  border: 1px solid #a4bee11f;
+  border-radius: 11px;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  transition: border-color .16s, background .16s;
+  display: flex;
+}
+
+.sound-option-row.active {
+  background: #3474f424;
+  border-color: #5a8cffa6;
+}
+
+.sound-select-btn {
+  min-width: 0;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  display: flex;
+}
+
+.sound-radio {
+  border: 2px solid #5e7494;
+  border-radius: 50%;
+  flex-shrink: 0;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  display: grid;
+}
+
+.sound-option-row.active .sound-radio {
+  background: #5a8cff38;
+  border-color: #6d9cff;
+}
+
+.sound-radio-dot {
+  background: #6d9cff;
+  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+}
+
+.sound-option-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.sound-option-title-line {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  display: flex;
+}
+
+.sound-option-name {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.sound-option-tag {
+  color: #8db0ff;
+  background: #5a8cff24;
+  border: 1px solid #5a8cff47;
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
+.sound-option-sub {
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+  font-size: 10px;
+  overflow: hidden;
+}
+
+.sound-preview-btn {
+  border: 1px solid var(--line);
+  color: #dce8f9;
+  background: #ffffff0d;
+  border-radius: 9px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  transition: background .15s, border-color .15s;
+  display: inline-flex;
+}
+
+.sound-preview-btn:hover {
+  background: #ffffff1a;
+}
+
+.sound-preview-btn.playing {
+  color: #6ef0d3;
+  background: #38d6b226;
+  border-color: #38d6b28c;
+}
+
+.sound-inline-row {
+  align-items: stretch;
+  gap: 8px;
+  display: flex;
+}
+
+.sound-inline-row select {
+  flex: 1;
+  min-width: 0;
+}
+
 .mobile-head, .mobile-nav {
   display: none;
 }

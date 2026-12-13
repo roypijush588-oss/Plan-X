@@ -36,6 +36,10 @@ export interface NativeAlarmState extends AlarmPermissionStatus {
   ringingType: string;
   ringingTitle: string;
   ringingBody: string;
+  alarmSoundId?: string;
+  customAlarmSoundUri?: string;
+  customAlarmSoundLabel?: string;
+  picked?: boolean;
   eventKind?: string;
   eventAlarmType?: string;
   title?: string;
@@ -74,6 +78,17 @@ interface StudyAlarmPluginInterface {
     delaySeconds?: number;
     mode?: 'alarm' | 'task' | 'motivational';
   }): Promise<NativeAlarmState>;
+  setAlarmSound(options: {
+    soundId: string;
+    customUri?: string;
+    customLabel?: string;
+  }): Promise<NativeAlarmState>;
+  previewAlarmSound(options: {
+    soundId: string;
+    customUri?: string;
+  }): Promise<{ playing: boolean }>;
+  stopPreviewSound(): Promise<{ playing: boolean }>;
+  pickDeviceAlarmSound(): Promise<NativeAlarmState>;
   addListener(
     eventName: 'alarmEvent' | 'alarmStateSynced',
     listenerFunc: (state: NativeAlarmState) => void
@@ -222,6 +237,50 @@ export const scheduleNativeTestAlarm = async (
   if (!isNativeAndroid()) return null;
   try {
     return await StudyAlarm.testAlarm({ delaySeconds, mode });
+  } catch {
+    return null;
+  }
+};
+
+export const setNativeAlarmSound = async (options: {
+  soundId: string;
+  customUri?: string;
+  customLabel?: string;
+}): Promise<NativeAlarmState | null> => {
+  if (!isNativeAndroid()) return null;
+  try {
+    return await StudyAlarm.setAlarmSound(options);
+  } catch {
+    return null;
+  }
+};
+
+export const previewNativeAlarmSound = async (options: {
+  soundId: string;
+  customUri?: string;
+}): Promise<boolean> => {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await StudyAlarm.previewAlarmSound(options);
+    return Boolean(res?.playing);
+  } catch {
+    return false;
+  }
+};
+
+export const stopNativePreviewSound = async (): Promise<void> => {
+  if (!isNativeAndroid()) return;
+  try {
+    await StudyAlarm.stopPreviewSound();
+  } catch {
+    // Ignore cleanup errors
+  }
+};
+
+export const pickNativeDeviceAlarmSound = async (): Promise<NativeAlarmState | null> => {
+  if (!isNativeAndroid()) return null;
+  try {
+    return await StudyAlarm.pickDeviceAlarmSound();
   } catch {
     return null;
   }

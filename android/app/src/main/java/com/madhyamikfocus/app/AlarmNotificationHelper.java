@@ -76,6 +76,15 @@ public final class AlarmNotificationHelper {
     public static final String ALARM_TYPE_TEST_TASK = "test_task_reminder";
     public static final String ALARM_TYPE_TEST_MOTIVATIONAL = "test_motivational";
 
+    public static final String SOUND_CLASSIC_CHIME = "classic_chime";
+    public static final String SOUND_RADAR_PULSE = "radar_pulse";
+    public static final String SOUND_SUNRISE_MARIMBA = "sunrise_marimba";
+    public static final String SOUND_CRYSTAL_BELL = "crystal_bell";
+    public static final String SOUND_DIGITAL_BEEP = "digital_beep";
+    public static final String SOUND_GALAXY_HARP = "galaxy_harp";
+    public static final String SOUND_DEVICE_DEFAULT = "device_default";
+    public static final String SOUND_DEVICE_CUSTOM = "device_custom";
+
     public static final long[] VIBRATION_PATTERN = new long[] { 0, 500, 250, 500, 250, 700 };
     public static final long[] REMINDER_VIBRATION_PATTERN = new long[] { 0, 350, 180, 350 };
 
@@ -98,17 +107,21 @@ public final class AlarmNotificationHelper {
 
     private AlarmNotificationHelper() {}
 
-    public static Uri getBundledAlarmUri(Context context) {
+    private static Uri rawResourceUri(Context context, int rawResId) {
         return Uri.parse(
             ContentResolver.SCHEME_ANDROID_RESOURCE +
             "://" +
             context.getPackageName() +
             "/" +
-            R.raw.study_alarm
+            rawResId
         );
     }
 
-    public static Uri getAlarmSoundUri(Context context) {
+    public static Uri getBundledAlarmUri(Context context) {
+        return rawResourceUri(context, R.raw.alarm_classic_chime);
+    }
+
+    public static Uri getDefaultSystemAlarmUri(Context context) {
         Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
         if (alarmUri != null) return alarmUri;
         Uri notifUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
@@ -116,6 +129,44 @@ public final class AlarmNotificationHelper {
         Uri ringUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
         if (ringUri != null) return ringUri;
         return getBundledAlarmUri(context);
+    }
+
+    public static Uri resolveAlarmSoundUri(Context context, String soundId, String customUri) {
+        String id = soundId != null ? soundId : SOUND_CLASSIC_CHIME;
+        switch (id) {
+            case SOUND_DEVICE_DEFAULT:
+                return getDefaultSystemAlarmUri(context);
+            case SOUND_DEVICE_CUSTOM:
+                if (customUri != null && !customUri.trim().isEmpty()) {
+                    try {
+                        return Uri.parse(customUri.trim());
+                    } catch (RuntimeException ignored) {
+                        // Fall through to bundled alarm
+                    }
+                }
+                return getBundledAlarmUri(context);
+            case SOUND_RADAR_PULSE:
+                return rawResourceUri(context, R.raw.alarm_radar_pulse);
+            case SOUND_SUNRISE_MARIMBA:
+                return rawResourceUri(context, R.raw.alarm_sunrise_marimba);
+            case SOUND_CRYSTAL_BELL:
+                return rawResourceUri(context, R.raw.alarm_crystal_bell);
+            case SOUND_DIGITAL_BEEP:
+                return rawResourceUri(context, R.raw.alarm_digital_beep);
+            case SOUND_GALAXY_HARP:
+                return rawResourceUri(context, R.raw.alarm_galaxy_harp);
+            case SOUND_CLASSIC_CHIME:
+            default:
+                return rawResourceUri(context, R.raw.alarm_classic_chime);
+        }
+    }
+
+    public static Uri getAlarmSoundUri(Context context) {
+        return resolveAlarmSoundUri(
+            context,
+            AlarmStore.getAlarmSoundId(context),
+            AlarmStore.getCustomAlarmSoundUri(context)
+        );
     }
 
     public static Uri getNotificationSoundUri(Context context) {
