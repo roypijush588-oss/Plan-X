@@ -1,7 +1,6 @@
 package com.madhyamikfocus.app;
 
 import android.Manifest;
-import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -127,7 +126,7 @@ public class StudyAlarmPlugin extends Plugin {
             try {
                 startActivityForResult(call, intent, "exactAlarmResultCallback");
                 return;
-            } catch (ActivityNotFoundException | RuntimeException e) {
+            } catch (RuntimeException e) {
                 Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
                 fallback.setData(Uri.parse("package:" + context.getPackageName()));
                 try {
@@ -160,7 +159,7 @@ public class StudyAlarmPlugin extends Plugin {
         }
         try {
             startActivityForResult(call, intent, "appSettingsResultCallback");
-        } catch (ActivityNotFoundException | RuntimeException e) {
+        } catch (RuntimeException e) {
             Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
             fallback.setData(Uri.parse("package:" + context.getPackageName()));
             try {
@@ -189,7 +188,7 @@ public class StudyAlarmPlugin extends Plugin {
             try {
                 startActivityForResult(call, intent, "batteryOptResultCallback");
                 return;
-            } catch (ActivityNotFoundException | RuntimeException e) {
+            } catch (RuntimeException e) {
                 Intent fallback = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
                 try {
                     startActivityForResult(call, fallback, "batteryOptResultCallback");
