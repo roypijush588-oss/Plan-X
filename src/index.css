@@ -494,6 +494,24 @@ a {
   color: #ffd19a;
 }
 
+.tag.battery-tag {
+  background: var(--bat-bg, rgba(56, 214, 178, 0.14));
+  border: 1px solid var(--bat-border, rgba(56, 214, 178, 0.35));
+  color: var(--bat-fg, #7ae6ce);
+  box-shadow: var(--bat-glow, none);
+  font-weight: 700;
+  transition:
+    background 0.22s ease,
+    color 0.22s ease,
+    border-color 0.22s ease,
+    box-shadow 0.22s ease;
+}
+
+.battery-pct {
+  color: var(--bat-fg, var(--teal));
+  transition: color 0.22s ease;
+}
+
 .update-box {
   padding: 14px;
   border-radius: 14px;
@@ -836,26 +854,42 @@ a {
 
 .cal-count-pill {
   font-size: 10px;
-  font-weight: 600;
+  font-weight: 750;
   line-height: 1;
   padding: 4px 8px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.05);
-  color: #9bb0cb;
+  background: var(--bat-bg, rgba(255, 255, 255, 0.05));
+  border: 1px solid var(--bat-border, rgba(164, 190, 225, 0.14));
+  color: var(--bat-fg, #9bb0cb);
+  box-shadow: var(--bat-glow, none);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  transition:
+    background 0.22s ease,
+    color 0.22s ease,
+    border-color 0.22s ease,
+    box-shadow 0.22s ease;
 }
 
 .cal-week-cell.selected .cal-count-pill,
 .cal-month-cell.selected .cal-count-pill {
-  background: rgba(255, 255, 255, 0.16);
-  color: #ffffff;
+  background: rgba(8, 17, 36, 0.72);
+  border-color: var(--bat-border, rgba(255, 255, 255, 0.35));
+  color: var(--bat-fg, #ffffff);
+  box-shadow: var(--bat-glow, none);
 }
 
 .cal-week-cell.complete:not(.selected) .cal-count-pill,
 .cal-month-cell.complete:not(.selected) .cal-count-pill {
-  background: rgba(56, 214, 178, 0.14);
-  color: #7ae6ce;
+  background: var(--bat-bg, rgba(42, 232, 138, 0.24));
+  border-color: var(--bat-border, rgba(42, 232, 138, 0.62));
+  color: var(--bat-fg, #3ef29c);
+  box-shadow: var(--bat-glow, 0 0 12px rgba(42, 232, 138, 0.36));
+}
+
+.cal-month-cell.complete:not(.selected) {
+  border-color: rgba(42, 232, 138, 0.32);
+  background: rgba(42, 232, 138, 0.045);
 }
 
 .cal-weekdays {
@@ -1455,16 +1489,26 @@ a {
 }
 
 .plan-progress-pct {
-  color: var(--teal);
+  color: var(--bat-fg, var(--teal));
   font-weight: 800;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
+  transition: color 0.22s ease;
 }
 
 .progress-fill {
   height: 100%;
   background: linear-gradient(90deg, #4d83f7, #52d3bb);
   border-radius: 20px;
+}
+
+.plan-progress-strip .progress-fill {
+  background: var(--bat-bar, linear-gradient(90deg, #4d83f7, #52d3bb));
+  box-shadow: var(--bat-glow, none);
+  transition:
+    width 0.25s ease,
+    background 0.25s ease,
+    box-shadow 0.25s ease;
 }
 
 .week-bars {

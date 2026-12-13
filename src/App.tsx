@@ -22,6 +22,47 @@ import {
   WEEKLY_SYSTEM,
   getTodayDayKey,
 } from './data/studySystem';
+import {
+  AppState,
+  StoredTimerState,
+  StudyTask,
+  TIMER_STORAGE_KEY,
+  clearAllPersistedData,
+  createEmptyAppState,
+  hasMeaningfulAppData,
+  loadAppStateFromIndexedDB,
+  loadInitialAppState,
+  loadTimerStateFromIndexedDB,
+  mergeAppStates,
+  normalizeAppState,
+  requestPersistentBrowserStorage,
+  saveAppStateToIndexedDB,
+  saveAppStateToLocalStorage,
+  saveTimerStateToIndexedDB,
+  saveTimerStateToLocalStorage,
+  wasDataExplicitlyCleared,
+} from './utils/storage';
+import {
+  AlarmPermissionStatus,
+  NativeAlarmState,
+  NativeScheduledTaskPayload,
+  cancelNativeFocusTimer,
+  dismissNativeAlarm,
+  getNativeAlarmPermissions,
+  getNativeAlarmState,
+  isNativeAndroid,
+  markNativeTimerSessionRecorded,
+  openNativeNotificationSettings,
+  requestNativeBatteryOptimizationExemption,
+  requestNativeExactAlarmPermission,
+  requestNativeNotificationPermission,
+  scheduleNativeDailyReminder,
+  scheduleNativeFocusTimer,
+  scheduleNativeTestAlarm,
+  setNativeMotivationalEnabled,
+  subscribeNativeAlarmEvents,
+  syncNativeTaskReminders,
+} from './utils/nativeAlarm';
 
 type PageId =
   | 'overview'
@@ -34,49 +75,12 @@ type PageId =
 
 type TaskFilter = 'all' | 'today' | 'selected' | 'pending' | 'done';
 type CalendarMode = 'week' | 'month';
-
-interface StudyTask {
-  id: number;
-  date: string;
-  subject: string;
-  title: string;
-  duration: number;
-  done: boolean;
-}
-
-interface FocusSession {
-  date: string;
-  minutes: number;
-  subject: string;
-  topic: string;
-  at: string;
-}
-
-interface AppState {
-  tasks: StudyTask[];
-  sessions: FocusSession[];
-  routineChecks: Record<string, Record<string, boolean>>;
-  reminderTime: string;
-  examChecklist?: Record<string, boolean>;
-}
-
-interface StoredTimerState {
-  durationSec: number;
-  remainingSec: number;
-  timerRunning: boolean;
-  timerActive: boolean;
-  endAt: number | null;
-  focusSubject: string;
-  focusTopic: string;
-}
+type FocusSession = AppState['sessions'][number];
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
-
-const STORAGE_KEY = 'madhyamik-focus-v1';
-const TIMER_STORAGE_KEY = 'madhyamik-focus-timer-v1';
 
 const SUBJECT_PROGRESS_LIST = [
   'History',
@@ -176,6 +180,51 @@ const fmtDate = (iso: string): string =>
 
 const minsText = (m: number): string => `${Math.floor(m / 60)}h ${m % 60}m`;
 
+const formatTime12h = (hhmm?: string): string => {
+  if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return '';
+  const [hStr, mStr] = hhmm.split(':');
+  const h = Number(hStr);
+  const amPm = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${mStr} ${amPm}`;
+};
+
+const computeTaskTriggerMillis = (dateISO: string, timeHHmm?: string): number | null => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateISO) || !timeHHmm || !/^\d{2}:\d{2}$/.test(timeHHmm)) {
+    return null;
+  }
+  const [y, mo, d] = dateISO.split('-').map(Number);
+  const [h, mi] = timeHHmm.split(':').map(Number);
+  const dt = new Date(y, mo - 1, d, h, mi, 0, 0);
+  const ms = dt.getTime();
+  return Number.isFinite(ms) ? ms : null;
+};
+
+const getBatteryCompletionVars = (percent: number): React.CSSProperties => {
+  const p = Math.max(0, Math.min(100, percent));
+  // Smooth battery-indicator hue: 0% vibrant red (2deg) -> 50% vivid gold (45deg) -> 100% emerald green (146deg)
+  const hue = p <= 50 ? 2 + (p / 50) * 43 : 45 + ((p - 50) / 50) * 101;
+  const h = Math.round(hue * 10) / 10;
+  const sat = p <= 50 ? 96 : 92;
+  const fgLight = p <= 35 ? 65 : p <= 75 ? 60 : 57;
+  const bgAlpha = p === 100 ? 0.25 : p === 0 ? 0.23 : 0.21;
+  const borderAlpha = p === 100 ? 0.65 : p === 0 ? 0.54 : 0.46;
+  const glow =
+    p >= 80
+      ? `0 0 12px hsla(${h}, 95%, 54%, ${p === 100 ? 0.38 : 0.22})`
+      : p === 0
+        ? `0 0 8px hsla(${h}, 95%, 56%, 0.2)`
+        : 'none';
+
+  return {
+    '--bat-fg': `hsl(${h}, ${sat}%, ${fgLight}%)`,
+    '--bat-bg': `hsla(${h}, ${sat}%, 52%, ${bgAlpha})`,
+    '--bat-border': `hsla(${h}, 96%, 64%, ${borderAlpha})`,
+    '--bat-bar': `linear-gradient(90deg, hsl(${Math.max(2, h - 12)}, ${sat}%, 52%), hsl(${h}, ${sat}%, 58%))`,
+    '--bat-glow': glow,
+  } as React.CSSProperties;
+};
+
 const dayDiff = (date: string): number => {
   const a = new Date(`${todayISO()}T00:00:00`);
   const b = new Date(`${date}T00:00:00`);
@@ -267,36 +316,6 @@ const formatWeekRange = (weekDates: string[]): string => {
   return `${firstStr} – ${lastStr}`;
 };
 
-const loadInitialState = (): AppState => {
-  try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-    if (saved && Array.isArray(saved.tasks)) {
-      return {
-        tasks: saved.tasks,
-        sessions: Array.isArray(saved.sessions) ? saved.sessions : [],
-        routineChecks:
-          saved.routineChecks && typeof saved.routineChecks === 'object'
-            ? saved.routineChecks
-            : {},
-        reminderTime: typeof saved.reminderTime === 'string' ? saved.reminderTime : '19:00',
-        examChecklist:
-          saved.examChecklist && typeof saved.examChecklist === 'object'
-            ? saved.examChecklist
-            : {},
-      };
-    }
-  } catch {
-    // Ignore invalid storage data
-  }
-  return {
-    tasks: [],
-    sessions: [],
-    routineChecks: {},
-    reminderTime: '19:00',
-    examChecklist: {},
-  };
-};
-
 interface InitialTimerResolved {
   durationSec: number;
   remainingSec: number;
@@ -308,7 +327,9 @@ interface InitialTimerResolved {
   expiredSession: { mins: number; subject: string; topic: string } | null;
 }
 
-const loadInitialTimerSnapshot = (): InitialTimerResolved => {
+const resolveTimerSnapshot = (
+  saved: Partial<StoredTimerState> | null
+): InitialTimerResolved => {
   const fallback: InitialTimerResolved = {
     durationSec: 25 * 60,
     remainingSec: 25 * 60,
@@ -319,76 +340,80 @@ const loadInitialTimerSnapshot = (): InitialTimerResolved => {
     focusTopic: '',
     expiredSession: null,
   };
-  try {
-    const saved = JSON.parse(localStorage.getItem(TIMER_STORAGE_KEY) || 'null') as
-      | Partial<StoredTimerState>
-      | null;
-    if (!saved || typeof saved.durationSec !== 'number' || saved.durationSec <= 0) {
-      return fallback;
-    }
-    const durationSec = Math.min(99 * 3600 + 59 * 60 + 59, Math.max(1, saved.durationSec));
-    const focusSubject = typeof saved.focusSubject === 'string' ? saved.focusSubject : 'History';
-    const focusTopic = typeof saved.focusTopic === 'string' ? saved.focusTopic : '';
+  if (!saved || typeof saved.durationSec !== 'number' || saved.durationSec <= 0) {
+    return fallback;
+  }
+  const durationSec = Math.min(99 * 3600 + 59 * 60 + 59, Math.max(1, saved.durationSec));
+  const focusSubject = typeof saved.focusSubject === 'string' ? saved.focusSubject : 'History';
+  const focusTopic = typeof saved.focusTopic === 'string' ? saved.focusTopic : '';
 
-    if (saved.timerRunning && typeof saved.endAt === 'number') {
-      const secsLeft = Math.ceil((saved.endAt - Date.now()) / 1000);
-      if (secsLeft > 0) {
-        return {
-          durationSec,
-          remainingSec: secsLeft,
-          timerRunning: true,
-          timerActive: true,
-          endAt: saved.endAt,
-          focusSubject,
-          focusTopic,
-          expiredSession: null,
-        };
-      }
+  if (saved.timerRunning && typeof saved.endAt === 'number') {
+    const secsLeft = Math.ceil((saved.endAt - Date.now()) / 1000);
+    if (secsLeft > 0) {
       return {
         durationSec,
-        remainingSec: 0,
-        timerRunning: false,
+        remainingSec: secsLeft,
+        timerRunning: true,
         timerActive: true,
-        endAt: null,
-        focusSubject,
-        focusTopic,
-        expiredSession: {
-          mins: Math.max(1, Math.round(durationSec / 60)),
-          subject: focusSubject,
-          topic: focusTopic.trim(),
-        },
-      };
-    }
-
-    if (saved.timerActive) {
-      const remainingSec =
-        typeof saved.remainingSec === 'number'
-          ? Math.max(0, Math.min(durationSec, saved.remainingSec))
-          : durationSec;
-      return {
-        durationSec,
-        remainingSec,
-        timerRunning: false,
-        timerActive: true,
-        endAt: null,
+        endAt: saved.endAt,
         focusSubject,
         focusTopic,
         expiredSession: null,
       };
     }
-
     return {
       durationSec,
-      remainingSec: durationSec,
+      remainingSec: 0,
       timerRunning: false,
-      timerActive: false,
+      timerActive: true,
+      endAt: null,
+      focusSubject,
+      focusTopic,
+      expiredSession: {
+        mins: Math.max(1, Math.round(durationSec / 60)),
+        subject: focusSubject,
+        topic: focusTopic.trim(),
+      },
+    };
+  }
+
+  if (saved.timerActive) {
+    const remainingSec =
+      typeof saved.remainingSec === 'number'
+        ? Math.max(0, Math.min(durationSec, saved.remainingSec))
+        : durationSec;
+    return {
+      durationSec,
+      remainingSec,
+      timerRunning: false,
+      timerActive: true,
       endAt: null,
       focusSubject,
       focusTopic,
       expiredSession: null,
     };
+  }
+
+  return {
+    durationSec,
+    remainingSec: durationSec,
+    timerRunning: false,
+    timerActive: false,
+    endAt: null,
+    focusSubject,
+    focusTopic,
+    expiredSession: null,
+  };
+};
+
+const loadInitialTimerSnapshot = (): InitialTimerResolved => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(TIMER_STORAGE_KEY) || 'null') as
+      | Partial<StoredTimerState>
+      | null;
+    return resolveTimerSnapshot(saved);
   } catch {
-    return fallback;
+    return resolveTimerSnapshot(null);
   }
 };
 
@@ -579,7 +604,9 @@ function TaskItemRow({
       <div className="task-main">
         <div className="task-name">{task.title}</div>
         <div className="task-meta">
-          {task.subject} · {task.duration} min · {fmtDate(task.date)}
+          {task.subject}
+          {task.time ? ` · ${formatTime12h(task.time)}` : ''} · {task.duration} min ·{' '}
+          {fmtDate(task.date)}
         </div>
       </div>
       <span className={`tag ${task.done ? 'teal' : ''}`}>
@@ -608,12 +635,21 @@ function TaskItemRow({
 }
 
 export default function App() {
-  const [state, setState] = useState<AppState>(loadInitialState);
+  const initialLoadRef = useRef<ReturnType<typeof loadInitialAppState> | null>(null);
+  if (initialLoadRef.current === null) {
+    initialLoadRef.current = loadInitialAppState();
+  }
+  const [state, setState] = useState<AppState>(() => initialLoadRef.current!.state);
+  const hydrationDoneRef = useRef(hasMeaningfulAppData(initialLoadRef.current.state));
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
   const [activePage, setActivePage] = useState<PageId>('overview');
   const [selectedDate, setSelectedDate] = useState<string>(todayISO);
   const [calendarMode, setCalendarMode] = useState<CalendarMode>('week');
   const [calendarAnchor, setCalendarAnchor] = useState<string>(todayISO);
   const plannerTopRef = useRef<HTMLDivElement | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   // Toast
   const [toastMsg, setToastMsg] = useState('');
@@ -631,9 +667,13 @@ export default function App() {
     }, 2400);
   }, []);
 
-  // Persist state
+  // Persist state to primary localStorage, rolling shadow backup, and IndexedDB mirror
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    if (!hydrationDoneRef.current && !hasMeaningfulAppData(state)) {
+      return;
+    }
+    saveAppStateToLocalStorage(state);
+    void saveAppStateToIndexedDB(state);
   }, [state]);
 
   // Connectivity state
@@ -710,45 +750,101 @@ export default function App() {
     }
   };
 
-  // Daily reminder scheduling
+  // Daily reminder scheduling (Android AlarmManager on native APK; setTimeout fallback on web)
+  const nativeAndroid = isNativeAndroid();
   const reminderTimeoutRef = useRef<number | null>(null);
   const [reminderInput, setReminderInput] = useState(state.reminderTime || '19:00');
+  const [alarmPermissions, setAlarmPermissions] = useState<AlarmPermissionStatus | null>(null);
+  const [nativeOverlayAlarm, setNativeOverlayAlarm] = useState<{
+    title: string;
+    body: string;
+  } | null>(null);
+
+  const refreshAlarmPermissions = useCallback(async () => {
+    if (!nativeAndroid) return null;
+    const status = await getNativeAlarmPermissions();
+    if (status) {
+      setAlarmPermissions(status);
+    }
+    return status;
+  }, [nativeAndroid]);
 
   useEffect(() => {
     setReminderInput(state.reminderTime || '19:00');
   }, [state.reminderTime]);
 
-  const scheduleReminder = useCallback((timeStr: string) => {
-    if (reminderTimeoutRef.current !== null) {
-      window.clearTimeout(reminderTimeoutRef.current);
-    }
-    const [h, m] = (timeStr || '19:00').split(':').map(Number);
-    const now = new Date();
-    const next = new Date();
-    next.setHours(h, m, 0, 0);
-    if (next <= now) {
-      next.setDate(next.getDate() + 1);
-    }
-    reminderTimeoutRef.current = window.setTimeout(() => {
-      if ('Notification' in window && Notification.permission === 'granted') {
-        new Notification('Madhyamik Focus', {
-          body: 'Your planned study time is here. Open your study plan and choose one small task.',
-        });
+  const scheduleReminder = useCallback(
+    (timeStr: string) => {
+      const cleanTime = timeStr || '19:00';
+      if (nativeAndroid) {
+        if (reminderTimeoutRef.current !== null) {
+          window.clearTimeout(reminderTimeoutRef.current);
+          reminderTimeoutRef.current = null;
+        }
+        void scheduleNativeDailyReminder({ time: cleanTime, enabled: true });
+        return;
       }
-      scheduleReminder(timeStr);
-    }, next.getTime() - now.getTime());
-  }, []);
+
+      if (reminderTimeoutRef.current !== null) {
+        window.clearTimeout(reminderTimeoutRef.current);
+      }
+      const [h, m] = cleanTime.split(':').map(Number);
+      const now = new Date();
+      const next = new Date();
+      next.setHours(h, m, 0, 0);
+      if (next <= now) {
+        next.setDate(next.getDate() + 1);
+      }
+      reminderTimeoutRef.current = window.setTimeout(() => {
+        if ('Notification' in window && Notification.permission === 'granted') {
+          new Notification('Madhyamik Focus', {
+            body: 'Your planned study time is here. Open your study plan and choose one small task.',
+          });
+        }
+        scheduleReminder(cleanTime);
+      }, next.getTime() - now.getTime());
+    },
+    [nativeAndroid]
+  );
 
   useEffect(() => {
+    if (nativeAndroid) {
+      void scheduleNativeDailyReminder({
+        time: state.reminderTime || '19:00',
+        enabled: true,
+      });
+      return;
+    }
     scheduleReminder(state.reminderTime || '19:00');
     return () => {
       if (reminderTimeoutRef.current !== null) {
         window.clearTimeout(reminderTimeoutRef.current);
       }
     };
-  }, [state.reminderTime, scheduleReminder]);
+  }, [nativeAndroid, state.reminderTime, scheduleReminder]);
 
   const requestNotifications = async () => {
+    if (nativeAndroid) {
+      let status = await requestNativeNotificationPermission();
+      if (status && !status.notificationsGranted) {
+        status = await openNativeNotificationSettings();
+      }
+      if (status && status.notificationsGranted && !status.exactAlarmGranted) {
+        status = await requestNativeExactAlarmPermission();
+      }
+      if (status) {
+        setAlarmPermissions(status);
+        if (status.notificationsGranted && status.exactAlarmGranted) {
+          showToast('Alarm notifications & exact alarms enabled');
+        } else if (status.notificationsGranted) {
+          showToast('Notifications enabled. Allow exact alarms for precise background timing.');
+        } else {
+          showToast('Notification permission is required for background alarms');
+        }
+      }
+      return;
+    }
+
     if (!('Notification' in window)) {
       showToast('Notifications are not supported by this browser');
       return;
@@ -763,6 +859,32 @@ export default function App() {
     );
   };
 
+  const requestExactAlarms = async () => {
+    if (!nativeAndroid) return;
+    const status = await requestNativeExactAlarmPermission();
+    if (status) {
+      setAlarmPermissions(status);
+      showToast(
+        status.exactAlarmGranted
+          ? 'Exact alarm permission granted'
+          : 'Enable "Alarms & reminders" for exact timing'
+      );
+    }
+  };
+
+  const requestBatteryExemption = async () => {
+    if (!nativeAndroid) return;
+    const status = await requestNativeBatteryOptimizationExemption();
+    if (status) {
+      setAlarmPermissions(status);
+      showToast(
+        status.batteryOptimizationIgnored
+          ? 'Unrestricted background battery enabled'
+          : 'Allow unrestricted battery usage for reliable background reminders'
+      );
+    }
+  };
+
   const navigate = (page: PageId) => {
     setActivePage(page);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -770,6 +892,7 @@ export default function App() {
 
   // Planner custom task form state
   const [taskDate, setTaskDate] = useState(todayISO);
+  const [taskTime, setTaskTime] = useState('18:00');
   const [taskSubject, setTaskSubject] = useState('History');
   const [taskTitle, setTaskTitle] = useState('');
   const [taskDuration, setTaskDuration] = useState(25);
@@ -780,6 +903,7 @@ export default function App() {
   const openAddTaskModal = () => {
     setEditingTaskId(null);
     setTaskDate(selectedDate);
+    setTaskTime('18:00');
     setTaskSubject('History');
     setTaskTitle('');
     setTaskDuration(25);
@@ -789,6 +913,7 @@ export default function App() {
   const openEditTaskModal = (task: StudyTask) => {
     setEditingTaskId(task.id);
     setTaskDate(task.date);
+    setTaskTime(task.time || '');
     setTaskSubject(task.subject);
     setTaskTitle(task.title);
     setTaskDuration(task.duration);
@@ -799,6 +924,7 @@ export default function App() {
     e.preventDefault();
     const trimmed = taskTitle.trim();
     if (!trimmed) return;
+    const cleanTime = /^\d{2}:\d{2}$/.test(taskTime) ? taskTime : undefined;
     if (editingTaskId !== null) {
       setState((prev) => ({
         ...prev,
@@ -807,6 +933,7 @@ export default function App() {
             ? {
                 ...t,
                 date: taskDate,
+                time: cleanTime,
                 subject: taskSubject,
                 title: trimmed,
                 duration: taskDuration,
@@ -827,6 +954,7 @@ export default function App() {
         {
           id: Date.now(),
           date: taskDate,
+          ...(cleanTime ? { time: cleanTime } : {}),
           subject: taskSubject,
           title: trimmed,
           duration: taskDuration,
@@ -998,7 +1126,9 @@ export default function App() {
   const [remainingSec, setRemainingSec] = useState(initTimer.remainingSec);
   const [timerRunning, setTimerRunning] = useState(initTimer.timerRunning);
   const [timerActive, setTimerActive] = useState(initTimer.timerActive);
-  const [timerAlarmActive, setTimerAlarmActive] = useState(Boolean(initTimer.expiredSession));
+  const [timerAlarmActive, setTimerAlarmActive] = useState(
+    !nativeAndroid && Boolean(initTimer.expiredSession)
+  );
   const [completedSessionInfo, setCompletedSessionInfo] = useState<{
     mins: number;
     subject: string;
@@ -1010,6 +1140,16 @@ export default function App() {
   const endAtRef = useRef<number | null>(initTimer.endAt);
   const completedRef = useRef(Boolean(initTimer.expiredSession));
   const pendingExpiredRef = useRef(initTimer.expiredSession);
+  const timerModifiedRef = useRef(false);
+  const timerPayloadRef = useRef<StoredTimerState>({
+    durationSec: initTimer.durationSec,
+    remainingSec: initTimer.remainingSec,
+    timerRunning: initTimer.timerRunning,
+    timerActive: initTimer.timerActive,
+    endAt: initTimer.endAt,
+    focusSubject: initTimer.focusSubject,
+    focusTopic: initTimer.focusTopic,
+  });
 
   const unlockAudio = useCallback(() => {
     try {
@@ -1077,6 +1217,10 @@ export default function App() {
 
   const stopTimerAlarm = useCallback(() => {
     setTimerAlarmActive(false);
+    setNativeOverlayAlarm(null);
+    if (nativeAndroid) {
+      void dismissNativeAlarm();
+    }
     try {
       if ('vibrate' in navigator && typeof navigator.vibrate === 'function') {
         navigator.vibrate(0);
@@ -1084,10 +1228,10 @@ export default function App() {
     } catch {
       // Ignore vibration errors on unsupported browsers
     }
-  }, []);
+  }, [nativeAndroid]);
 
   useEffect(() => {
-    if (!timerAlarmActive) return;
+    if (!timerAlarmActive || nativeAndroid) return;
     playTimerCompleteSound();
     triggerTimerVibration();
     const alarmId = window.setInterval(() => {
@@ -1104,13 +1248,261 @@ export default function App() {
         // Ignore
       }
     };
-  }, [timerAlarmActive, playTimerCompleteSound, triggerTimerVibration]);
+  }, [timerAlarmActive, nativeAndroid, playTimerCompleteSound, triggerTimerVibration]);
 
-  // Record session once if timer expired during a page refresh
+  const applyNativeAlarmSync = useCallback(
+    (nativeState: NativeAlarmState | null) => {
+      if (!nativeState) return;
+      setAlarmPermissions({
+        isNative: nativeState.isNative,
+        sdkInt: nativeState.sdkInt,
+        notificationsGranted: nativeState.notificationsGranted,
+        exactAlarmGranted: nativeState.exactAlarmGranted,
+        batteryOptimizationIgnored: nativeState.batteryOptimizationIgnored,
+      });
+
+      if (nativeState.eventKind === 'task_reminder') {
+        showToast(
+          nativeState.body
+            ? `Study Reminder: ${nativeState.body}`
+            : 'Study task reminder sent'
+        );
+      } else if (nativeState.eventKind === 'motivational') {
+        showToast(nativeState.body || 'Stay focused on your Madhyamik goals.');
+      }
+
+      if (nativeState.eventKind === 'dismissed') {
+        setTimerAlarmActive(false);
+        setNativeOverlayAlarm(null);
+      }
+
+      if (nativeState.ringingActive) {
+        if (nativeState.ringingType === 'focus_timer') {
+          setTimerAlarmActive(true);
+          setNativeOverlayAlarm(null);
+        } else {
+          setNativeOverlayAlarm({
+            title: nativeState.ringingTitle || 'Madhyamik Focus',
+            body: nativeState.ringingBody || 'Scheduled study alarm is ringing.',
+          });
+        }
+      } else if (nativeState.eventKind === 'dismissed') {
+        setNativeOverlayAlarm(null);
+      }
+
+      if (nativeState.timerFired && !nativeState.timerSessionRecorded && !completedRef.current) {
+        completedRef.current = true;
+        endAtRef.current = null;
+        setTimerRunning(false);
+        setTimerActive(true);
+        setRemainingSec(0);
+        const mins = Math.max(1, Math.round((nativeState.timerDurationSec || durationSec) / 60));
+        const subj = nativeState.timerSubject || focusSubject;
+        const topic = (nativeState.timerTopic || '').trim();
+        setCompletedSessionInfo({ mins, subject: subj, topic });
+        if (nativeState.ringingActive) {
+          setTimerAlarmActive(true);
+        }
+        setState((s) => ({
+          ...s,
+          sessions: [
+            ...s.sessions,
+            {
+              date: todayISO(),
+              minutes: mins,
+              subject: subj,
+              topic,
+              at: new Date().toISOString(),
+            },
+          ],
+        }));
+        void markNativeTimerSessionRecorded();
+        showToast('Focus session saved');
+      } else if (
+        nativeState.timerActive &&
+        nativeState.timerTriggerAt > Date.now() &&
+        !timerModifiedRef.current &&
+        !endAtRef.current
+      ) {
+        const secsLeft = Math.max(1, Math.ceil((nativeState.timerTriggerAt - Date.now()) / 1000));
+        setDurationSec(nativeState.timerDurationSec || secsLeft);
+        setRemainingSec(secsLeft);
+        setFocusSubject(nativeState.timerSubject || 'History');
+        setFocusTopic(nativeState.timerTopic || '');
+        endAtRef.current = nativeState.timerTriggerAt;
+        completedRef.current = false;
+        setTimerActive(true);
+        setTimerRunning(true);
+      }
+    },
+    [durationSec, focusSubject, showToast]
+  );
+
+  useEffect(() => {
+    if (!nativeAndroid) return;
+    void refreshAlarmPermissions();
+    void getNativeAlarmState().then((st) => {
+      if (st) applyNativeAlarmSync(st);
+    });
+    return subscribeNativeAlarmEvents(
+      (eventState) => applyNativeAlarmSync(eventState),
+      (syncState) => applyNativeAlarmSync(syncState)
+    );
+  }, [nativeAndroid, refreshAlarmPermissions, applyNativeAlarmSync]);
+
+  // Keep native Android task reminders synced whenever study tasks are added, edited, completed, or deleted
+  useEffect(() => {
+    if (!nativeAndroid) return;
+    const now = Date.now();
+    const scheduled: NativeScheduledTaskPayload[] = [];
+    for (const t of state.tasks) {
+      if (t.done || !t.time) continue;
+      const triggerAtMillis = computeTaskTriggerMillis(t.date, t.time);
+      if (triggerAtMillis !== null && triggerAtMillis > now + 500) {
+        scheduled.push({
+          id: t.id,
+          title: t.title,
+          subject: t.subject,
+          date: t.date,
+          time: t.time,
+          triggerAtMillis,
+        });
+      }
+    }
+    void syncNativeTaskReminders(scheduled);
+  }, [nativeAndroid, state.tasks]);
+
+  // Keep separate motivational notifications setting synced with native AlarmManager
+  useEffect(() => {
+    if (!nativeAndroid) return;
+    void setNativeMotivationalEnabled(state.motivationalNotificationsEnabled !== false);
+  }, [nativeAndroid, state.motivationalNotificationsEnabled]);
+
+  // Request durable browser storage and recover progress from IndexedDB if localStorage was cleared
+  useEffect(() => {
+    let cancelled = false;
+    if (initialLoadRef.current?.recoveredFromBackup) {
+      showToast('Study progress restored from local backup');
+    }
+    void requestPersistentBrowserStorage();
+
+    const hydrateDurableStorage = async () => {
+      const localHadData = hasMeaningfulAppData(initialLoadRef.current!.state);
+      const explicitlyCleared = wasDataExplicitlyCleared();
+
+      if (!localHadData && !explicitlyCleared) {
+        const idbState = await loadAppStateFromIndexedDB();
+        if (!cancelled && idbState && hasMeaningfulAppData(idbState)) {
+          hydrationDoneRef.current = true;
+          setState((current) => {
+            const next = hasMeaningfulAppData(current)
+              ? mergeAppStates(idbState, current)
+              : idbState;
+            saveAppStateToLocalStorage(next);
+            void saveAppStateToIndexedDB(next);
+            return next;
+          });
+          showToast('Previous study progress restored');
+        }
+      }
+
+      let hasLocalTimer = false;
+      try {
+        hasLocalTimer = Boolean(localStorage.getItem(TIMER_STORAGE_KEY));
+      } catch {
+        hasLocalTimer = false;
+      }
+      if (!hasLocalTimer && !explicitlyCleared && !timerModifiedRef.current) {
+        const idbTimer = await loadTimerStateFromIndexedDB();
+        if (
+          !cancelled &&
+          !timerModifiedRef.current &&
+          idbTimer &&
+          (idbTimer.timerActive || idbTimer.timerRunning)
+        ) {
+          const recovered = resolveTimerSnapshot(idbTimer);
+          setDurationSec(recovered.durationSec);
+          setRemainingSec(recovered.remainingSec);
+          setTimerRunning(recovered.timerRunning);
+          setTimerActive(recovered.timerActive);
+          endAtRef.current = recovered.endAt;
+          setFocusSubject(recovered.focusSubject);
+          setFocusTopic(recovered.focusTopic);
+          if (recovered.expiredSession) {
+            const expired = recovered.expiredSession;
+            completedRef.current = true;
+            setCompletedSessionInfo(expired);
+            if (!nativeAndroid) {
+              setTimerAlarmActive(true);
+            } else {
+              void markNativeTimerSessionRecorded();
+            }
+            setState((s) => ({
+              ...s,
+              sessions: [
+                ...s.sessions,
+                {
+                  date: todayISO(),
+                  minutes: expired.mins,
+                  subject: expired.subject,
+                  topic: expired.topic,
+                  at: new Date().toISOString(),
+                },
+              ],
+            }));
+          }
+        }
+      }
+
+      if (!cancelled) {
+        hydrationDoneRef.current = true;
+        saveAppStateToLocalStorage(stateRef.current);
+        void saveAppStateToIndexedDB(stateRef.current);
+      }
+    };
+
+    void hydrateDurableStorage();
+    return () => {
+      cancelled = true;
+    };
+  }, [showToast]);
+
+  // Flush latest study state & timer snapshot immediately when app backgrounds or closes
+  useEffect(() => {
+    const flushNow = () => {
+      if (hydrationDoneRef.current || hasMeaningfulAppData(stateRef.current)) {
+        saveAppStateToLocalStorage(stateRef.current);
+        void saveAppStateToIndexedDB(stateRef.current);
+      }
+      saveTimerStateToLocalStorage(timerPayloadRef.current);
+      void saveTimerStateToIndexedDB(timerPayloadRef.current);
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flushNow();
+      }
+    };
+
+    window.addEventListener('pagehide', flushNow);
+    window.addEventListener('beforeunload', flushNow);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flushNow);
+      window.removeEventListener('beforeunload', flushNow);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
+
+  // Record session once if timer expired while app was closed/reloaded
   useEffect(() => {
     const expired = pendingExpiredRef.current;
     if (!expired) return;
     pendingExpiredRef.current = null;
+    completedRef.current = true;
+    if (nativeAndroid) {
+      void markNativeTimerSessionRecorded();
+    }
     setState((s) => ({
       ...s,
       sessions: [
@@ -1125,24 +1517,22 @@ export default function App() {
       ],
     }));
     showToast('Focus session saved');
-  }, [showToast]);
+  }, [nativeAndroid, showToast]);
 
   // Persist focus timer state locally so active countdowns survive refresh
   useEffect(() => {
-    try {
-      const payload: StoredTimerState = {
-        durationSec,
-        remainingSec,
-        timerRunning,
-        timerActive,
-        endAt: timerRunning ? endAtRef.current : null,
-        focusSubject,
-        focusTopic,
-      };
-      localStorage.setItem(TIMER_STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-      // Ignore storage errors
-    }
+    const payload: StoredTimerState = {
+      durationSec,
+      remainingSec,
+      timerRunning,
+      timerActive,
+      endAt: timerRunning ? endAtRef.current : null,
+      focusSubject,
+      focusTopic,
+    };
+    timerPayloadRef.current = payload;
+    saveTimerStateToLocalStorage(payload);
+    void saveTimerStateToIndexedDB(payload);
   }, [durationSec, remainingSec, timerRunning, timerActive, focusSubject, focusTopic]);
 
   const remainingSecRef = useRef(remainingSec);
@@ -1170,6 +1560,9 @@ export default function App() {
           topic: focusTopic.trim(),
         });
         setTimerAlarmActive(true);
+        if (nativeAndroid) {
+          void markNativeTimerSessionRecorded();
+        }
         setState((s) => ({
           ...s,
           sessions: [
@@ -1184,7 +1577,7 @@ export default function App() {
           ],
         }));
         showToast('Focus session saved');
-        if ('Notification' in window && Notification.permission === 'granted') {
+        if (!nativeAndroid && 'Notification' in window && Notification.permission === 'granted') {
           new Notification('Focus session complete', {
             body: `${mins} minutes recorded for ${focusSubject}.`,
           });
@@ -1201,10 +1594,11 @@ export default function App() {
       window.removeEventListener('focus', tick);
       document.removeEventListener('visibilitychange', tick);
     };
-  }, [timerRunning, durationSec, focusSubject, focusTopic, showToast]);
+  }, [timerRunning, durationSec, focusSubject, focusTopic, nativeAndroid, showToast]);
 
   const handleTimerStartPause = () => {
     if (durationSec <= 0) return;
+    timerModifiedRef.current = true;
     stopTimerAlarm();
     if (timerRunning) {
       if (endAtRef.current) {
@@ -1212,29 +1606,58 @@ export default function App() {
       }
       endAtRef.current = null;
       setTimerRunning(false);
+      if (nativeAndroid) {
+        void cancelNativeFocusTimer();
+      }
       return;
     }
-    unlockAudio();
+    if (!nativeAndroid) {
+      unlockAudio();
+    }
     const startSec = remainingSec === 0 || !timerActive ? durationSec : remainingSec;
     if (remainingSec === 0 || !timerActive) {
       setRemainingSec(durationSec);
     }
     completedRef.current = false;
-    endAtRef.current = Date.now() + startSec * 1000;
+    const targetEndAt = Date.now() + startSec * 1000;
+    endAtRef.current = targetEndAt;
     setTimerActive(true);
     setTimerRunning(true);
+
+    if (nativeAndroid) {
+      void (async () => {
+        const perm = await getNativeAlarmPermissions();
+        if (perm && !perm.notificationsGranted) {
+          const nextPerm = await requestNativeNotificationPermission();
+          if (nextPerm) setAlarmPermissions(nextPerm);
+        } else if (perm) {
+          setAlarmPermissions(perm);
+        }
+        await scheduleNativeFocusTimer({
+          triggerAtMillis: targetEndAt,
+          durationSec,
+          subject: focusSubject,
+          topic: focusTopic.trim(),
+        });
+      })();
+    }
   };
 
   const handleTimerReset = () => {
+    timerModifiedRef.current = true;
     stopTimerAlarm();
     endAtRef.current = null;
     completedRef.current = false;
     setTimerRunning(false);
     setTimerActive(false);
     setRemainingSec(durationSec);
+    if (nativeAndroid) {
+      void cancelNativeFocusTimer();
+    }
   };
 
   const handleSelectPreset = (minutes: number) => {
+    timerModifiedRef.current = true;
     stopTimerAlarm();
     endAtRef.current = null;
     completedRef.current = false;
@@ -1243,9 +1666,13 @@ export default function App() {
     const secs = minutes * 60;
     setDurationSec(secs);
     setRemainingSec(secs);
+    if (nativeAndroid) {
+      void cancelNativeFocusTimer();
+    }
   };
 
   const updatePickerDuration = (h: number, m: number, s: number) => {
+    timerModifiedRef.current = true;
     const total = h * 3600 + m * 60 + s;
     setDurationSec(total);
     setRemainingSec(total);
@@ -1373,16 +1800,44 @@ export default function App() {
     a.download = 'madhyamik-focus-backup.json';
     a.click();
     URL.revokeObjectURL(url);
+    showToast('Backup file downloaded');
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const restored = normalizeAppState(parsed);
+      if (!restored) {
+        showToast('Invalid backup file. Choose a Madhyamik Focus JSON export.');
+        return;
+      }
+      hydrationDoneRef.current = true;
+      saveAppStateToLocalStorage(restored);
+      void saveAppStateToIndexedDB(restored);
+      setState(restored);
+      setReminderInput(restored.reminderTime || '19:00');
+      showToast('Study progress restored from backup');
+    } catch {
+      showToast('Could not read that JSON backup file');
+    }
   };
 
   const clearAllData = () => {
-    setState({
-      tasks: [],
-      sessions: [],
-      routineChecks: {},
-      reminderTime: '19:00',
-      examChecklist: {},
-    });
+    hydrationDoneRef.current = true;
+    const empty = createEmptyAppState();
+    void clearAllPersistedData();
+    if (nativeAndroid) {
+      void cancelNativeFocusTimer();
+      void dismissNativeAlarm();
+      void scheduleNativeDailyReminder({ time: '19:00', enabled: false });
+      void syncNativeTaskReminders([]);
+      void setNativeMotivationalEnabled(true);
+    }
+    setState(empty);
     setConfirmClearOpen(false);
     showToast('Local data cleared');
   };
@@ -1585,7 +2040,12 @@ export default function App() {
               <div className="stat-head">
                 Tasks completed <span className="stat-icon">✓</span>
               </div>
-              <div className="stat-value">{todayRoutineRate}%</div>
+              <div
+                className="stat-value battery-pct"
+                style={getBatteryCompletionVars(todayRoutineRate)}
+              >
+                {todayRoutineRate}%
+              </div>
               <div className="stat-note">
                 {todayRoutineDone} of {todayRoutineTotal} routine blocks
               </div>
@@ -1711,12 +2171,19 @@ export default function App() {
                   {selectedDate === today ? ' (Today)' : ''} · {activeDayPlan.subtitle} ({activeDayPlan.selfStudyTarget})
                 </div>
               </div>
-              <span className="tag teal">
-                {selectedDayProgress.done}/{selectedDayProgress.total} done
+              <span
+                className="tag battery-tag"
+                style={getBatteryCompletionVars(selectedDayProgress.percent)}
+              >
+                {selectedDayProgress.percent}% done
               </span>
             </div>
 
-            <div className="plan-progress-strip" aria-label="Daily task completion">
+            <div
+              className="plan-progress-strip"
+              aria-label="Daily task completion"
+              style={getBatteryCompletionVars(selectedDayProgress.percent)}
+            >
               <div className="plan-progress-top">
                 <span className="plan-progress-label">
                   Daily completion · {selectedDayProgress.done} of {selectedDayProgress.total} tasks
@@ -1893,8 +2360,11 @@ export default function App() {
                       <span className="cal-dot-slot">
                         {isToday && <span className="cal-today-dot" aria-label="Today" />}
                       </span>
-                      <span className="cal-count-pill">
-                        {prog.done}/{prog.total}
+                      <span
+                        className="cal-count-pill"
+                        style={getBatteryCompletionVars(prog.percent)}
+                      >
+                        {prog.percent}%
                       </span>
                     </button>
                   );
@@ -1930,8 +2400,11 @@ export default function App() {
                         <span className="cal-dot-slot">
                           {isToday && <span className="cal-today-dot" aria-label="Today" />}
                         </span>
-                        <span className="cal-count-pill">
-                          {prog.done}/{prog.total}
+                        <span
+                          className="cal-count-pill"
+                          style={getBatteryCompletionVars(prog.percent)}
+                        >
+                          {prog.percent}%
                         </span>
                       </button>
                     );
@@ -1944,7 +2417,15 @@ export default function App() {
               <div className="cal-summary-left">
                 <strong>{activeDayPlan.label}</strong>
                 <span>{fmtDate(selectedDate)}</span>
-                <span>· {selectedDayProgress.percent}% done</span>
+                <span
+                  className="battery-pct"
+                  style={{
+                    ...getBatteryCompletionVars(selectedDayProgress.percent),
+                    fontWeight: 700,
+                  }}
+                >
+                  · {selectedDayProgress.percent}% done
+                </span>
                 <button
                   type="button"
                   className="text-link"
@@ -2204,7 +2685,27 @@ export default function App() {
                 )}
               </div>
               <div className="focus-note">
-                Keep this app open while the timer is running. Alarms cannot reliably run if the app is completely closed.
+                {nativeAndroid ? (
+                  <>
+                    Native Android alarms stay active offline even when the app is in the background, closed or the screen is off.
+                    {alarmPermissions && (!alarmPermissions.notificationsGranted || !alarmPermissions.exactAlarmGranted) && (
+                      <div className="update-actions mt-12" style={{ justifyContent: 'center' }}>
+                        {!alarmPermissions.notificationsGranted && (
+                          <button type="button" className="small-btn primary" onClick={requestNotifications}>
+                            Allow notifications
+                          </button>
+                        )}
+                        {!alarmPermissions.exactAlarmGranted && (
+                          <button type="button" className="small-btn" onClick={requestExactAlarms}>
+                            Allow exact alarms
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  'Keep this app open while the timer is running. Alarms cannot reliably run if the app is completely closed.'
+                )}
               </div>
             </div>
 
@@ -2275,7 +2776,12 @@ export default function App() {
               <div className="stat-head">
                 Today&apos;s routine <span className="stat-icon">✓</span>
               </div>
-              <div className="stat-value">{todayRoutineRate}%</div>
+              <div
+                className="stat-value battery-pct"
+                style={getBatteryCompletionVars(todayRoutineRate)}
+              >
+                {todayRoutineRate}%
+              </div>
               <div className="stat-note">
                 {todayRoutineDone} of {todayRoutineTotal} blocks
               </div>
@@ -2284,9 +2790,18 @@ export default function App() {
               <div className="stat-head">
                 Extra tasks done <span className="stat-icon">▦</span>
               </div>
-              <div className="stat-value">{doneCount}</div>
+              <div
+                className="stat-value battery-pct"
+                style={getBatteryCompletionVars(
+                  totalTasksCount > 0 ? Math.round((doneCount / totalTasksCount) * 100) : 0
+                )}
+              >
+                {totalTasksCount > 0 ? Math.round((doneCount / totalTasksCount) * 100) : 0}%
+              </div>
               <div className="stat-note">
-                {doneCount} of {totalTasksCount} extra tasks
+                {totalTasksCount > 0
+                  ? `${doneCount} of ${totalTasksCount} extra tasks`
+                  : 'No extra tasks added'}
               </div>
             </div>
           </div>
@@ -2420,7 +2935,37 @@ export default function App() {
                   onChange={(e) => setReminderInput(e.target.value)}
                 />
               </div>
-              <div className="update-actions">
+              <div className="setting-row mt-14">
+                <div>
+                  <label htmlFor="motivationalToggle" className="setting-name">
+                    Motivational notifications (2–3x / week)
+                  </label>
+                  <div className="setting-desc">
+                    Separate short English study encouragement sent offline.
+                  </div>
+                </div>
+                <input
+                  id="motivationalToggle"
+                  type="checkbox"
+                  checked={state.motivationalNotificationsEnabled !== false}
+                  onChange={(e) => {
+                    const enabled = e.target.checked;
+                    setState((prev) => ({
+                      ...prev,
+                      motivationalNotificationsEnabled: enabled,
+                    }));
+                    if (nativeAndroid) {
+                      void setNativeMotivationalEnabled(enabled);
+                    }
+                    showToast(
+                      enabled
+                        ? 'Motivational reminders enabled'
+                        : 'Motivational reminders paused'
+                    );
+                  }}
+                />
+              </div>
+              <div className="update-actions mt-12">
                 <button
                   type="button"
                   className="primary-btn"
@@ -2440,9 +2985,74 @@ export default function App() {
                 >
                   Enable notifications
                 </button>
+                {nativeAndroid && alarmPermissions && !alarmPermissions.exactAlarmGranted && (
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    onClick={requestExactAlarms}
+                  >
+                    Allow exact alarms
+                  </button>
+                )}
+                {nativeAndroid &&
+                  alarmPermissions &&
+                  !alarmPermissions.batteryOptimizationIgnored && (
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      onClick={requestBatteryExemption}
+                    >
+                      Allow background battery
+                    </button>
+                  )}
+                {nativeAndroid && (
+                  <>
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      onClick={async () => {
+                        await scheduleNativeTestAlarm(5, 'alarm');
+                        showToast('Test alarm scheduled in 5s — you can minimize or lock screen');
+                      }}
+                    >
+                      Test alarm (5s)
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      onClick={async () => {
+                        await scheduleNativeTestAlarm(5, 'task');
+                        showToast('Test task reminder scheduled in 5s');
+                      }}
+                    >
+                      Test task notif (5s)
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      onClick={async () => {
+                        await scheduleNativeTestAlarm(5, 'motivational');
+                        showToast('Test motivational notification scheduled in 5s');
+                      }}
+                    >
+                      Test motivation (5s)
+                    </button>
+                  </>
+                )}
               </div>
               <div className="notice mt-13">
-                On-device reminders work while this app is open. Reliable push reminders when the app is closed need a push-notification server, which is not connected in this build.
+                {nativeAndroid ? (
+                  <>
+                    Scheduled offline using Android AlarmManager. Alarms and task reminders fire with sound and vibration and restore automatically after device restart even when the app is closed or the screen is off.
+                    {alarmPermissions && (
+                      <div style={{ marginTop: '6px' }}>
+                        Notifications: <strong>{alarmPermissions.notificationsGranted ? 'Allowed' : 'Permission needed'}</strong> · Exact alarms: <strong>{alarmPermissions.exactAlarmGranted ? 'Allowed' : 'Permission needed'}</strong> · Battery: <strong>{alarmPermissions.batteryOptimizationIgnored ? 'Unrestricted' : 'Restricted'}</strong>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  'On-device reminders work while this app is open. Install the Android APK for native background AlarmManager task and motivational notifications.'
+                )}
               </div>
             </div>
 
@@ -2463,7 +3073,7 @@ export default function App() {
           <div className="card mt-16">
             <div className="card-title">Your data</div>
             <div className="card-sub mb-10">
-              Study tasks and focus sessions stay in this browser&apos;s local storage.
+              Study tasks, routine checks, exam checklist and focus history are automatically saved locally and mirrored offline across updates.
             </div>
             <div className="settings-list">
               <div className="setting-row">
@@ -2476,6 +3086,31 @@ export default function App() {
                 <button type="button" className="secondary-btn" onClick={exportData}>
                   Export data
                 </button>
+              </div>
+              <div className="setting-row">
+                <div>
+                  <div className="setting-name">Restore a backup</div>
+                  <div className="setting-desc">
+                    Import a previously exported Madhyamik Focus JSON backup file.
+                  </div>
+                </div>
+                <div>
+                  <input
+                    ref={importInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    className="hidden"
+                    aria-label="Restore backup JSON file"
+                    onChange={handleImportFile}
+                  />
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    onClick={() => importInputRef.current?.click()}
+                  >
+                    Restore data
+                  </button>
+                </div>
               </div>
               <div className="setting-row">
                 <div>
@@ -2587,21 +3222,32 @@ export default function App() {
                   required
                 />
               </div>
-              <div className="field mt-12">
-                <label htmlFor="taskDuration">TARGET DURATION</label>
-                <select
-                  id="taskDuration"
-                  value={taskDuration}
-                  onChange={(e) => setTaskDuration(Number(e.target.value))}
-                >
-                  <option value={15}>15 minutes</option>
-                  <option value={25}>25 minutes</option>
-                  <option value={30}>30 minutes</option>
-                  <option value={45}>45 minutes</option>
-                  <option value={60}>60 minutes</option>
-                  <option value={90}>90 minutes</option>
-                  <option value={120}>120 minutes</option>
-                </select>
+              <div className="form-row mt-12">
+                <div className="field">
+                  <label htmlFor="taskTime">REMINDER TIME (OPTIONAL)</label>
+                  <input
+                    id="taskTime"
+                    type="time"
+                    value={taskTime}
+                    onChange={(e) => setTaskTime(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="taskDuration">TARGET DURATION</label>
+                  <select
+                    id="taskDuration"
+                    value={taskDuration}
+                    onChange={(e) => setTaskDuration(Number(e.target.value))}
+                  >
+                    <option value={15}>15 minutes</option>
+                    <option value={25}>25 minutes</option>
+                    <option value={30}>30 minutes</option>
+                    <option value={45}>45 minutes</option>
+                    <option value={60}>60 minutes</option>
+                    <option value={90}>90 minutes</option>
+                    <option value={120}>120 minutes</option>
+                  </select>
+                </div>
               </div>
               <div className="update-actions mt-16">
                 <button className="primary-btn" type="submit">
@@ -2651,6 +3297,31 @@ export default function App() {
                 onClick={handleTimerStartPause}
               >
                 Restart
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!timerAlarmActive && nativeOverlayAlarm && (
+        <div className="confirm-backdrop" role="alertdialog" aria-modal="true">
+          <div className="confirm-modal" style={{ textAlign: 'center', maxWidth: '380px' }}>
+            <div className="alarm-modal-icon">
+              <BellRing size={24} />
+            </div>
+            <div className="card-title" style={{ fontSize: '18px' }}>
+              {nativeOverlayAlarm.title}
+            </div>
+            <p className="card-sub mt-12" style={{ fontSize: '12.5px', lineHeight: 1.5 }}>
+              {nativeOverlayAlarm.body}
+            </p>
+            <div className="timer-actions mt-16">
+              <button
+                type="button"
+                className="timer-start-pill"
+                onClick={stopTimerAlarm}
+              >
+                Dismiss alarm
               </button>
             </div>
           </div>
