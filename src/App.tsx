@@ -13,18 +13,21 @@ import {
   GraduationCap,
   Moon,
   Play,
+  Settings,
   Sparkles,
   Square,
   Volume2,
 } from 'lucide-react';
 import {
   DayKey,
+  DayPlanData,
   EXAMS,
   RoutineSlot,
   SlotCategory,
   WEEKLY_SYSTEM,
   getTodayDayKey,
 } from './data/studySystem';
+import { RoutineAssistantChat } from './components/RoutineAssistantChat';
 import {
   AppState,
   StoredTimerState,
@@ -997,11 +1000,21 @@ export default function App() {
     showToast('Task removed');
   };
 
+  const effectiveWeeklySystem = useMemo<Record<DayKey, DayPlanData>>(
+    () => ({ ...WEEKLY_SYSTEM, ...(state.customWeeklySystem || {}) }),
+    [state.customWeeklySystem]
+  );
+
+  const customRoutineDayKeys = useMemo(
+    () => Object.keys(state.customWeeklySystem || {}) as DayKey[],
+    [state.customWeeklySystem]
+  );
+
   const today = todayISO();
   const todayDayKey = getTodayDayKey();
-  const todayDayPlan = WEEKLY_SYSTEM[todayDayKey];
+  const todayDayPlan = effectiveWeeklySystem[todayDayKey];
   const activeDayKey = getDayKeyForISO(selectedDate);
-  const activeDayPlan = WEEKLY_SYSTEM[activeDayKey];
+  const activeDayPlan = effectiveWeeklySystem[activeDayKey];
 
   const selectedDayChecks = state.routineChecks[`${selectedDate}:${activeDayKey}`] || {};
   const todayChecks = state.routineChecks[`${today}:${todayDayKey}`] || {};
@@ -1023,10 +1036,39 @@ export default function App() {
     });
   };
 
+  const applyRoutineDays = useCallback((days: DayPlanData[]) => {
+    if (days.length === 0) return;
+    setState((prev) => {
+      const nextCustom: Partial<Record<DayKey, DayPlanData>> = {
+        ...(prev.customWeeklySystem || {}),
+      };
+      for (const day of days) {
+        nextCustom[day.key] = day;
+      }
+      return {
+        ...prev,
+        customWeeklySystem: nextCustom,
+      };
+    });
+    showToast(
+      days.length === 1
+        ? `${days[0].label} routine updated`
+        : `Updated routine for ${days.length} days`
+    );
+  }, []);
+
+  const resetRoutineToDefault = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      customWeeklySystem: {},
+    }));
+    showToast('Restored default weekly routine');
+  }, []);
+
   const getDayProgress = useCallback(
     (iso: string) => {
       const dk = getDayKeyForISO(iso);
-      const plan = WEEKLY_SYSTEM[dk];
+      const plan = effectiveWeeklySystem[dk];
       const checks = state.routineChecks[`${iso}:${dk}`] || {};
       const routineDone = plan.slots.filter((s) => checks[s.id]).length;
       const routineTotal = plan.slots.length;
@@ -1038,7 +1080,7 @@ export default function App() {
       const percent = total ? Math.round((done / total) * 100) : 0;
       return { routineDone, routineTotal, extraDone, extraTotal, done, total, percent };
     },
-    [state.routineChecks, state.tasks]
+    [effectiveWeeklySystem, state.routineChecks, state.tasks]
   );
 
   const selectedDayProgress = useMemo(
@@ -1837,7 +1879,7 @@ export default function App() {
       let routineTotal = 0;
       for (const key of routineKeys) {
         const [, dayKeyRaw] = key.split(':');
-        const plan = WEEKLY_SYSTEM[dayKeyRaw as DayKey];
+        const plan = effectiveWeeklySystem[dayKeyRaw as DayKey];
         if (!plan) continue;
         const checks = state.routineChecks[key] || {};
         for (const slot of plan.slots) {
@@ -1866,7 +1908,7 @@ export default function App() {
         focusMins,
       };
     });
-  }, [state.tasks, state.routineChecks, state.sessions, today, todayDayKey]);
+  }, [effectiveWeeklySystem, state.tasks, state.routineChecks, state.sessions, today, todayDayKey]);
 
   const filteredTasks = useMemo(() => {
     const sorted = [...state.tasks].sort((a, b) => a.date.localeCompare(b.date));
@@ -2078,13 +2120,6 @@ export default function App() {
 
       <main className="main">
         <header className="topbar">
-          <div className="mobile-head">
-            <BrandLogo />
-            <div>
-              <div className="brand-name">Madhyamik Focus</div>
-              <div className="brand-sub">WBBSE · 2027</div>
-            </div>
-          </div>
           <div className="crumb">{crumbLabel}</div>
           <div className="top-actions">
             <span
@@ -2104,10 +2139,11 @@ export default function App() {
             <button
               type="button"
               className="icon-btn"
-              title="Enable reminders"
-              onClick={requestNotifications}
+              title="Settings"
+              aria-label="Settings"
+              onClick={() => navigate('settings')}
             >
-              ♧
+              <Settings size={17} />
             </button>
           </div>
         </header>
@@ -2449,7 +2485,7 @@ export default function App() {
                   const isSelected = iso === selectedDate;
                   const isComplete = prog.total > 0 && prog.done === prog.total;
                   const dk = getDayKeyForISO(iso);
-                  const shortLabel = WEEKLY_SYSTEM[dk].shortLabel;
+                  const shortLabel = effectiveWeeklySystem[dk].shortLabel;
                   const dayNum = Number(iso.slice(8, 10));
                   return (
                     <button
@@ -3073,9 +3109,16 @@ export default function App() {
         <section className={`page ${activePage === 'settings' ? 'active' : ''}`}>
           <div className="section-title">Settings &amp; Data</div>
           <p className="section-desc">
-            Manage local reminders, install the app and protect your personal study data.
+            Build your routine by chat or file upload, manage reminders, and protect your study data.
           </p>
-          <div className="grid two-col">
+          <RoutineAssistantChat
+            currentWeeklySystem={effectiveWeeklySystem}
+            customDayKeys={customRoutineDayKeys}
+            onApplyRoutineDays={applyRoutineDays}
+            onResetRoutine={resetRoutineToDefault}
+            onNotify={showToast}
+          />
+          <div className="grid two-col mt-16">
             <div className="card">
               <div className="card-title">Reminders</div>
               <div className="card-sub mb-15">

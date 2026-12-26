@@ -1,3 +1,5 @@
+import type { DayKey, DayPlanData, RoutineSlot, SlotCategory } from '../data/studySystem';
+
 export interface StudyTask {
   id: number;
   date: string;
@@ -26,6 +28,7 @@ export interface AppState {
   customAlarmSoundUri?: string;
   customAlarmSoundLabel?: string;
   examChecklist?: Record<string, boolean>;
+  customWeeklySystem?: Partial<Record<DayKey, DayPlanData>>;
 }
 
 export interface StoredTimerState {
@@ -59,6 +62,7 @@ export const createEmptyAppState = (): AppState => ({
   customAlarmSoundUri: '',
   customAlarmSoundLabel: '',
   examChecklist: {},
+  customWeeklySystem: {},
 });
 
 const isPlainObject = (val: unknown): val is Record<string, unknown> =>
@@ -168,6 +172,103 @@ const sanitizeExamChecklist = (raw: unknown): Record<string, boolean> => {
   return result;
 };
 
+const VALID_DAY_META: Record<DayKey, { shortLabel: string; label: string }> = {
+  monday: { shortLabel: 'Mon', label: 'Monday' },
+  tuesday: { shortLabel: 'Tue', label: 'Tuesday' },
+  wednesday: { shortLabel: 'Wed', label: 'Wednesday' },
+  thursday: { shortLabel: 'Thu', label: 'Thursday' },
+  friday: { shortLabel: 'Fri', label: 'Friday' },
+  saturday: { shortLabel: 'Sat', label: 'Saturday' },
+  sunday: { shortLabel: 'Sun', label: 'Sunday' },
+};
+
+const VALID_SLOT_CATEGORIES = new Set<string>([
+  'routine',
+  'study',
+  'break',
+  'tuition',
+  'health',
+  'recall',
+  'error',
+  'prep',
+]);
+
+const sanitizeCustomWeeklySystem = (
+  raw: unknown
+): Partial<Record<DayKey, DayPlanData>> => {
+  if (!isPlainObject(raw)) return {};
+  const result: Partial<Record<DayKey, DayPlanData>> = {};
+
+  for (const [rawKey, rawPlan] of Object.entries(raw)) {
+    const key = rawKey.trim().toLowerCase() as DayKey;
+    const meta = VALID_DAY_META[key];
+    if (!meta || !isPlainObject(rawPlan) || !Array.isArray(rawPlan.slots)) continue;
+
+    const slots: RoutineSlot[] = [];
+    for (let i = 0; i < rawPlan.slots.length && slots.length < 30; i++) {
+      const s = rawPlan.slots[i];
+      if (!isPlainObject(s)) continue;
+      const start = typeof s.start === 'string' ? s.start.trim().slice(0, 32) : '';
+      const title = typeof s.title === 'string' ? s.title.trim().slice(0, 180) : '';
+      if (!start || !title) continue;
+      const end = typeof s.end === 'string' ? s.end.trim().slice(0, 32) : '';
+      const slotMeta =
+        typeof s.meta === 'string' && s.meta.trim() ? s.meta.trim().slice(0, 100) : 'Scheduled';
+      const rawCat = typeof s.category === 'string' ? s.category.trim().toLowerCase() : '';
+      const category = (VALID_SLOT_CATEGORIES.has(rawCat) ? rawCat : 'study') as SlotCategory;
+      const id =
+        typeof s.id === 'string' && s.id.trim()
+          ? s.id.trim().slice(0, 48)
+          : `${key.slice(0, 3)}-ai-${slots.length + 1}`;
+      slots.push({
+        id,
+        start,
+        ...(end ? { end } : {}),
+        title,
+        meta: slotMeta,
+        category,
+      });
+    }
+
+    if (slots.length === 0) continue;
+
+    const specialRuleTitle =
+      typeof rawPlan.specialRuleTitle === 'string' && rawPlan.specialRuleTitle.trim()
+        ? rawPlan.specialRuleTitle.trim().slice(0, 100)
+        : undefined;
+
+    result[key] = {
+      key,
+      shortLabel: meta.shortLabel,
+      label: meta.label,
+      subtitle:
+        typeof rawPlan.subtitle === 'string' && rawPlan.subtitle.trim()
+          ? rawPlan.subtitle.trim().slice(0, 80)
+          : 'Custom Study Day',
+      primaryFocus:
+        typeof rawPlan.primaryFocus === 'string' && rawPlan.primaryFocus.trim()
+          ? rawPlan.primaryFocus.trim().slice(0, 160)
+          : 'Balanced Madhyamik Study',
+      selfStudyTarget:
+        typeof rawPlan.selfStudyTarget === 'string' && rawPlan.selfStudyTarget.trim()
+          ? rawPlan.selfStudyTarget.trim().slice(0, 40)
+          : '4–5 h',
+      ...(specialRuleTitle ? { specialRuleTitle } : {}),
+      specialRuleText:
+        typeof rawPlan.specialRuleText === 'string' && rawPlan.specialRuleText.trim()
+          ? rawPlan.specialRuleText.trim().slice(0, 240)
+          : 'Follow blocks steadily with short breaks.',
+      tuitionSummary:
+        typeof rawPlan.tuitionSummary === 'string' && rawPlan.tuitionSummary.trim()
+          ? rawPlan.tuitionSummary.trim().slice(0, 160)
+          : 'As scheduled',
+      slots,
+    };
+  }
+
+  return result;
+};
+
 const isRecognizedAppPayload = (raw: unknown): raw is Record<string, unknown> => {
   if (!isPlainObject(raw)) return false;
   return (
@@ -175,7 +276,8 @@ const isRecognizedAppPayload = (raw: unknown): raw is Record<string, unknown> =>
     'sessions' in raw ||
     'routineChecks' in raw ||
     'reminderTime' in raw ||
-    'examChecklist' in raw
+    'examChecklist' in raw ||
+    'customWeeklySystem' in raw
   );
 };
 
@@ -235,6 +337,7 @@ export const normalizeAppState = (raw: unknown): AppState | null => {
     customAlarmSoundUri,
     customAlarmSoundLabel,
     examChecklist: sanitizeExamChecklist(raw.examChecklist),
+    customWeeklySystem: sanitizeCustomWeeklySystem(raw.customWeeklySystem),
   };
 };
 
@@ -244,6 +347,9 @@ export const hasMeaningfulAppData = (state: AppState): boolean => {
   if (state.motivationalNotificationsEnabled === false) return true;
   if (state.alarmSoundId && state.alarmSoundId !== 'classic_chime') return true;
   if (state.customAlarmSoundUri) return true;
+  if (state.customWeeklySystem && Object.keys(state.customWeeklySystem).length > 0) {
+    return true;
+  }
   for (const dayChecks of Object.values(state.routineChecks)) {
     if (dayChecks && Object.values(dayChecks).some(Boolean)) return true;
   }
@@ -501,5 +607,9 @@ export const mergeAppStates = (base: AppState, extra: AppState): AppState => {
     customAlarmSoundUri: extra.customAlarmSoundUri || base.customAlarmSoundUri || '',
     customAlarmSoundLabel: extra.customAlarmSoundLabel || base.customAlarmSoundLabel || '',
     examChecklist: { ...(base.examChecklist || {}), ...(extra.examChecklist || {}) },
+    customWeeklySystem: {
+      ...(base.customWeeklySystem || {}),
+      ...(extra.customWeeklySystem || {}),
+    },
   };
 };
