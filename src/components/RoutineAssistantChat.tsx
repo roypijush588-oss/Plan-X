@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  CalendarDays,
   Check,
   ExternalLink,
   FileText,
@@ -11,11 +13,13 @@ import {
   Paperclip,
   RotateCcw,
   Send,
+  ShieldCheck,
   Square,
   Trash2,
   X,
 } from 'lucide-react';
-import type { DayKey, DayPlanData } from '../data/studySystem';
+import type { DayKey, DayPlanData, ExamItem, PhaseInfo } from '../data/studySystem';
+import { daysBetweenISO, formatExamLongDate } from '../utils/examPlan';
 
 export interface CitationSource {
   url: string;
@@ -27,6 +31,33 @@ export interface RoutineProposal {
   days: DayPlanData[];
 }
 
+export interface MilestoneTaskProposal {
+  date: string;
+  time?: string;
+  subject: string;
+  title: string;
+  duration: number;
+}
+
+export interface ExamPlanProposal {
+  summary: string;
+  examType: 'public' | 'local';
+  confidenceNote: string;
+  examName: string;
+  examStartDate: string;
+  exams: ExamItem[];
+  phases: PhaseInfo[];
+  milestoneTasks: MilestoneTaskProposal[];
+  days: DayPlanData[];
+}
+
+export type VerificationStatus =
+  | 'web_verified'
+  | 'unverified'
+  | 'search_unavailable'
+  | 'local'
+  | 'none';
+
 interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -34,6 +65,10 @@ interface ChatMessage {
   attachmentNames?: string[];
   sources?: CitationSource[];
   routineProposal?: RoutineProposal | null;
+  examPlanProposal?: ExamPlanProposal | null;
+  verificationStatus?: VerificationStatus;
+  verificationNotice?: string;
+  examPlanApplied?: boolean;
   appliedDays?: DayKey[];
   modelUsed?: string;
   isError?: boolean;
@@ -51,9 +86,18 @@ interface PendingAttachment {
 }
 
 interface RoutineAssistantChatProps {
+  todayISO: string;
   currentWeeklySystem: Record<DayKey, DayPlanData>;
   customDayKeys: DayKey[];
+  examContext?: {
+    examName: string;
+    examStartDate: string;
+    daysLeft: number;
+    papers?: ExamItem[];
+    secondaryCount?: number;
+  };
   onApplyRoutineDays: (days: DayPlanData[]) => void;
+  onApplyExamPlan: (proposal: ExamPlanProposal) => void;
   onResetRoutine: () => void;
   onNotify: (message: string) => void;
 }
@@ -64,9 +108,9 @@ const MAX_BINARY_BYTES = 8 * 1024 * 1024;
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 
 const STARTER_PROMPTS = [
-  'Build my weekday routine with school from 10:30 AM to 4:00 PM',
-  'I have heavy tuition on Mon & Thu evenings — help me balance study',
-  'Create a weekend revision & mock test routine',
+  'I have the WBBSE Madhyamik 2027 board exam — research the official schedule and build my full study plan',
+  'I have a school unit test in Math & Science next Friday — help me prepare',
+  'My tuition teacher announced a History chapter 3 test in 5 days — make a quick plan',
 ];
 
 const isSafeExternalUrl = (rawUrl: string): boolean => {
@@ -162,9 +206,12 @@ const loadStoredMessages = (): ChatMessage[] => {
 };
 
 export const RoutineAssistantChat: React.FC<RoutineAssistantChatProps> = ({
+  todayISO,
   currentWeeklySystem,
   customDayKeys,
+  examContext,
   onApplyRoutineDays,
+  onApplyExamPlan,
   onResetRoutine,
   onNotify,
 }) => {
@@ -172,7 +219,7 @@ export const RoutineAssistantChat: React.FC<RoutineAssistantChatProps> = ({
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [model, setModel] = useState<'gemini-helium' | 'gemini-3.5-flash-lite'>('gemini-helium');
-  const [useSearch, setUseSearch] = useState(false);
+  const [researchMode, setResearchMode] = useState<'auto' | 'on' | 'off'>('auto');
   const [sending, setSending] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -200,9 +247,11 @@ export const RoutineAssistantChat: React.FC<RoutineAssistantChatProps> = ({
   useEffect(() => {
     return () => {
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.onstop = null;
         mediaRecorderRef.current.stop();
       }
       streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
     };
   }, []);
 
@@ -246,6 +295,7 @@ export const RoutineAssistantChat: React.FC<RoutineAssistantChatProps> = ({
 
     const files = Array.from(fileList);
     event.target.value = '';
+    let queuedCount = attachments.length;
 
     for (const file of files) {
       const lowerName = file.name.toLowerCase();
@@ -257,18 +307,32 @@ export const RoutineAssistantChat: React.FC<RoutineAssistantChatProps> = ({
         continue;
       }
 
-      if (attachments.length >= MAX_ATTACHMENTS) {
+      if (queuedCount >= MAX_ATTACHMENTS) {
         setStatusError(`You can attach up to ${MAX_ATTACHMENTS} files per message.`);
         break;
       }
 
+      const inferredImageMime =
+        mime.startsWith('image/')
+          ? mime
+          : lowerName.endsWith('.png')
+            ? 'image/png'
+            : lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')
+              ? 'image/jpeg'
+              : lowerName.endsWith('.webp')
+                ? 'image/webp'
+                : lowerName.endsWith('.gif')
+                  ? 'image/gif'
+                  : '';
+
       try {
-        if (mime.startsWith('image/')) {
+        if (inferredImageMime) {
           if (file.size > MAX_BINARY_BYTES) {
             setStatusError(`"${file.name}" exceeds the 8 MB image limit.`);
             continue;
           }
           const dataBase64 = await readFileAsBase64(file);
+          queuedCount += 1;
           setAttachments((prev) => {
             if (prev.length >= MAX_ATTACHMENTS) return prev;
             return [
@@ -276,7 +340,7 @@ export const RoutineAssistantChat: React.FC<RoutineAssistantChatProps> = ({
               {
                 id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
                 name: file.name,
-                mimeType: mime,
+                mimeType: inferredImageMime,
                 kind: 'image',
                 dataBase64,
                 sizeBytes: file.size,
@@ -289,6 +353,7 @@ export const RoutineAssistantChat: React.FC<RoutineAssistantChatProps> = ({
             continue;
           }
           const dataBase64 = await readFileAsBase64(file);
+          queuedCount += 1;
           setAttachments((prev) => {
             if (prev.length >= MAX_ATTACHMENTS) return prev;
             return [
@@ -309,6 +374,7 @@ export const RoutineAssistantChat: React.FC<RoutineAssistantChatProps> = ({
           /\.(txt|csv|json|md|tsv)$/.test(lowerName)
         ) {
           const textContent = (await readFileAsText(file)).slice(0, 40000);
+          queuedCount += 1;
           setAttachments((prev) => {
             if (prev.length >= MAX_ATTACHMENTS) return prev;
             return [
@@ -375,7 +441,11 @@ export const RoutineAssistantChat: React.FC<RoutineAssistantChatProps> = ({
       recorder.start();
       setRecording(true);
     } catch {
-      setStatusError('Microphone permission was denied. Allow access or upload an audio file.');
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+      mediaRecorderRef.current = null;
+      setRecording(false);
+      setStatusError('Microphone recording failed or permission was denied. Allow access or upload an audio file.');
     }
   };
 
@@ -407,8 +477,10 @@ export const RoutineAssistantChat: React.FC<RoutineAssistantChatProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model,
-          useSearch: useSearch && model === 'gemini-helium',
+          researchMode: model === 'gemini-helium' ? researchMode : 'off',
+          todayISO,
           currentRoutine: currentWeeklySystem,
+          examContext,
           messages: nextHistory.map((m) => ({
             role: m.role,
             text: m.text,
@@ -432,8 +504,13 @@ export const RoutineAssistantChat: React.FC<RoutineAssistantChatProps> = ({
       const assistantMessage: ChatMessage = {
         id: `a-${Date.now()}`,
         role: 'assistant',
-        text: typeof payload.reply === 'string' ? payload.reply : 'Here is your routine update.',
+        text: typeof payload.reply === 'string' ? payload.reply : 'Here is your study plan update.',
         routineProposal: payload.routineProposal || null,
+        examPlanProposal: payload.examPlanProposal || null,
+        verificationStatus: payload.verificationStatus || 'none',
+        verificationNotice:
+          typeof payload.verificationNotice === 'string' ? payload.verificationNotice : undefined,
+        examPlanApplied: false,
         sources: Array.isArray(payload.sources) ? payload.sources : [],
         modelUsed: typeof payload.modelUsed === 'string' ? payload.modelUsed : model,
         appliedDays: [],
@@ -469,6 +546,13 @@ export const RoutineAssistantChat: React.FC<RoutineAssistantChatProps> = ({
     );
   };
 
+  const handleApplyExamPlan = (messageId: string, proposal: ExamPlanProposal) => {
+    onApplyExamPlan(proposal);
+    setMessages((prev) =>
+      prev.map((m) => (m.id === messageId ? { ...m, examPlanApplied: true } : m))
+    );
+  };
+
   const handleClearChat = () => {
     setMessages([]);
     setAttachments([]);
@@ -489,7 +573,7 @@ export const RoutineAssistantChat: React.FC<RoutineAssistantChatProps> = ({
             <MessageSquareText size={16} /> Routine Builder Chat
           </div>
           <div className="card-sub">
-            Design or update your daily routine through chat, timetable uploads (image, PDF, TXT, CSV, JSON), or voice notes.
+            Tell me about any upcoming exam — I&apos;ll research official details for public exams, tailor local school or tuition tests to your schedule, and build your full plan.
           </div>
         </div>
         <div className="routine-chat-header-actions">
@@ -533,28 +617,42 @@ export const RoutineAssistantChat: React.FC<RoutineAssistantChatProps> = ({
             Fast
           </button>
         </div>
-        <button
-          type="button"
-          className={`routine-chat-search-btn ${useSearch && model === 'gemini-helium' ? 'active' : ''}`}
-          disabled={model !== 'gemini-helium'}
-          onClick={() => setUseSearch((prev) => !prev)}
-          title={
-            model === 'gemini-helium'
-              ? 'Include live web search for up-to-date exam or syllabus details'
-              : 'Switch to Balanced mode to enable web search'
-          }
-        >
-          <Globe size={13} />
-          Web search
-        </button>
+        <div className="routine-chat-model-switch" role="group" aria-label="Exam research mode">
+          <button
+            type="button"
+            className={`routine-chat-mode-btn ${researchMode === 'auto' && model === 'gemini-helium' ? 'active' : ''}`}
+            disabled={model !== 'gemini-helium'}
+            onClick={() => setResearchMode('auto')}
+            title="Automatically searches the web for major/public exams and skips search for school or tuition tests"
+          >
+            <Globe size={11} /> Smart research
+          </button>
+          <button
+            type="button"
+            className={`routine-chat-mode-btn ${researchMode === 'on' && model === 'gemini-helium' ? 'active' : ''}`}
+            disabled={model !== 'gemini-helium'}
+            onClick={() => setResearchMode('on')}
+            title="Always search the web for verified information"
+          >
+            Always search
+          </button>
+          <button
+            type="button"
+            className={`routine-chat-mode-btn ${researchMode === 'off' || model !== 'gemini-helium' ? 'active' : ''}`}
+            onClick={() => setResearchMode('off')}
+            title="Use conversation and uploaded files only"
+          >
+            Offline
+          </button>
+        </div>
       </div>
 
       <div className="routine-chat-thread" aria-live="polite">
         {messages.length === 0 ? (
           <div className="routine-chat-empty">
-            <div className="routine-chat-empty-title">Create your personal daily routine</div>
+            <div className="routine-chat-empty-title">Tell me about your upcoming exam</div>
             <div className="routine-chat-empty-sub">
-              Tell me your wake time, school or tuition hours, and weak subjects — or attach a photo, PDF, or voice note of your timetable.
+              For board or competitive exams, I&apos;ll research official details and cite sources. For school or tuition tests, I&apos;ll ask what I need and build a focused revision plan — or upload your timetable or voice note.
             </div>
             <div className="routine-chat-starters">
               {STARTER_PROMPTS.map((prompt) => (
@@ -587,9 +685,16 @@ export const RoutineAssistantChat: React.FC<RoutineAssistantChatProps> = ({
                 )}
                 <div className="routine-chat-msg-text">{renderFormattedText(msg.text)}</div>
 
+                {msg.verificationNotice && (
+                  <div className="routine-chat-verify-notice">
+                    <AlertTriangle size={12} />
+                    <span>{msg.verificationNotice}</span>
+                  </div>
+                )}
+
                 {msg.sources && msg.sources.length > 0 && (
                   <div className="routine-chat-sources">
-                    <div className="routine-chat-sources-label">Sources</div>
+                    <div className="routine-chat-sources-label">Verified web sources</div>
                     <div className="routine-chat-sources-list">
                       {msg.sources
                         .filter((src) => isSafeExternalUrl(src.url))
@@ -607,6 +712,251 @@ export const RoutineAssistantChat: React.FC<RoutineAssistantChatProps> = ({
                     </div>
                   </div>
                 )}
+
+                {msg.examPlanProposal && (() => {
+                  const ep = msg.examPlanProposal;
+                  const isExpanded = Boolean(expandedProposals[msg.id]);
+                  const rawDaysLeft = daysBetweenISO(todayISO, ep.examStartDate);
+                  const daysLeft = Math.max(0, rawDaysLeft);
+                  const status = msg.verificationStatus || 'none';
+                  const isVerified = status === 'web_verified';
+                  const isLocal = ep.examType === 'local';
+                  const curSecondary = examContext?.secondaryCount ?? 0;
+
+                  return (
+                    <div className="routine-proposal-card exam-plan-proposal-card">
+                      <div className="routine-proposal-head">
+                        <div>
+                          <div className="routine-proposal-title exam-plan-proposal-badge-row">
+                            <span className="exam-plan-proposal-kicker">
+                              <CalendarDays size={12} />{' '}
+                              {isLocal ? 'Secondary Test Plan' : 'Complete Exam Plan'}
+                            </span>
+                            <span
+                              className={`exam-verify-pill ${
+                                isVerified ? 'verified' : isLocal ? 'local' : 'tentative'
+                              }`}
+                            >
+                              {isVerified ? (
+                                <>
+                                  <ShieldCheck size={11} /> Verified via web
+                                </>
+                              ) : isLocal ? (
+                                'Local / School test'
+                              ) : (
+                                <>
+                                  <AlertTriangle size={11} /> Verify dates
+                                </>
+                              )}
+                            </span>
+                          </div>
+                          <div className="routine-proposal-summary">
+                            <strong>{ep.examName}</strong> · Starts{' '}
+                            {formatExamLongDate(ep.examStartDate)} (
+                            {rawDaysLeft < 0
+                              ? 'past date'
+                              : `${daysLeft} day${daysLeft === 1 ? '' : 's'} left`}
+                            )
+                          </div>
+                          <div className="exam-plan-proposal-note">{ep.confidenceNote}</div>
+                        </div>
+                        <button
+                          type="button"
+                          className="routine-proposal-toggle"
+                          onClick={() =>
+                            setExpandedProposals((prev) => ({
+                              ...prev,
+                              [msg.id]: !prev[msg.id],
+                            }))
+                          }
+                        >
+                          {isExpanded ? 'Hide details' : 'Preview plan'}
+                        </button>
+                      </div>
+
+                      <div className="diff-grid" aria-label="Comparison of current and proposed plan">
+                        <div className="diff-col current">
+                          <div className="diff-col-label">Current</div>
+                          {isLocal ? (
+                            <>
+                              <div className="diff-item">
+                                <span className="diff-key">Main exam</span>
+                                <span className="diff-val diff-protected">
+                                  {examContext?.examName || 'Madhyamik 2027'} (kept)
+                                </span>
+                              </div>
+                              <div className="diff-item">
+                                <span className="diff-key">Secondary tests</span>
+                                <span className="diff-val">{curSecondary}</span>
+                              </div>
+                              <div className="diff-item">
+                                <span className="diff-key">Daily routine</span>
+                                <span className="diff-val">Unchanged</span>
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="diff-item">
+                                <span className="diff-key">Exam</span>
+                                <span className="diff-val">
+                                  {examContext?.examName || 'Madhyamik 2027'}
+                                </span>
+                              </div>
+                              <div className="diff-item">
+                                <span className="diff-key">Start date</span>
+                                <span className="diff-val">
+                                  {examContext?.examStartDate || '—'}
+                                </span>
+                              </div>
+                              <div className="diff-item">
+                                <span className="diff-key">Countdown</span>
+                                <span className="diff-val">
+                                  {examContext?.daysLeft ?? '—'}d left ·{' '}
+                                  {examContext?.papers?.length ?? 0} papers
+                                </span>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                        <div className="diff-col proposed">
+                          <div className="diff-col-label">
+                            {isLocal ? 'Will Add' : 'Proposed'}
+                          </div>
+                          {isLocal ? (
+                            <>
+                              <div className="diff-item">
+                                <span className="diff-key">Secondary test</span>
+                                <span className="diff-val">{ep.examName}</span>
+                              </div>
+                              <div className="diff-item">
+                                <span className="diff-key">Secondary tests</span>
+                                <span className="diff-val diff-changed">
+                                  {msg.examPlanApplied
+                                    ? `${curSecondary} (added)`
+                                    : `${curSecondary + 1} (+1 test)`}
+                                </span>
+                              </div>
+                              <div className="diff-item">
+                                <span className="diff-key">Milestones</span>
+                                <span className="diff-val">
+                                  +{ep.milestoneTasks.length} tasks added
+                                </span>
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="diff-item">
+                                <span className="diff-key">Exam</span>
+                                <span className="diff-val diff-changed">{ep.examName}</span>
+                              </div>
+                              <div className="diff-item">
+                                <span className="diff-key">Start date</span>
+                                <span className="diff-val diff-changed">{ep.examStartDate}</span>
+                              </div>
+                              <div className="diff-item">
+                                <span className="diff-key">Countdown</span>
+                                <span className="diff-val diff-changed">
+                                  {rawDaysLeft < 0 ? 'Past date' : `${daysLeft}d left`} · {ep.exams.length} papers
+                                </span>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="exam-plan-proposal-stats">
+                        <span>{ep.exams.length} paper{ep.exams.length === 1 ? '' : 's'}</span>
+                        {!isLocal && ep.phases.length > 0 && (
+                          <span>{ep.phases.length} phase{ep.phases.length === 1 ? '' : 's'}</span>
+                        )}
+                        {ep.milestoneTasks.length > 0 && (
+                          <span>{ep.milestoneTasks.length} milestones</span>
+                        )}
+                        {!isLocal && ep.days.length > 0 && (
+                          <span>{ep.days.length} routine day{ep.days.length === 1 ? '' : 's'}</span>
+                        )}
+                      </div>
+
+                      <div className="exam-plan-papers-preview">
+                        {ep.exams.map((paper, idx) => (
+                          <div key={`${idx}-${paper.date}-${paper.subject}`} className="exam-plan-preview-chip">
+                            <span className="exam-plan-preview-date">{paper.date.slice(5)}</span>
+                            <span className="exam-plan-preview-subj">{paper.subject}</span>
+                          </div>
+                        ))}
+                      </div>
+
+                      {isExpanded && (
+                        <div className="exam-plan-expanded-details">
+                          {ep.phases.length > 0 && (
+                            <div className="exam-plan-expanded-group">
+                              <div className="exam-plan-expanded-label">Study roadmap</div>
+                              {ep.phases.map((ph, idx) => (
+                                <div key={`${idx}-${ph.phase}-${ph.title}`} className="routine-proposal-slot">
+                                  <span className="routine-proposal-slot-time">
+                                    Phase {ph.phase} · {ph.period}
+                                  </span>
+                                  <span className="routine-proposal-slot-title">
+                                    {ph.title} — {ph.mission}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {ep.milestoneTasks.length > 0 && (
+                            <div className="exam-plan-expanded-group">
+                              <div className="exam-plan-expanded-label">Planner milestones</div>
+                              {ep.milestoneTasks.slice(0, 8).map((t, idx) => (
+                                <div key={`${t.date}-${idx}`} className="routine-proposal-slot">
+                                  <span className="routine-proposal-slot-time">{t.date}</span>
+                                  <span className="routine-proposal-slot-title">
+                                    {t.subject}: {t.title}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {ep.days.length > 0 && (
+                            <div className="exam-plan-expanded-group">
+                              <div className="exam-plan-expanded-label">
+                                Sample daily schedule ({ep.days[0].label})
+                              </div>
+                              {ep.days[0].slots.map((slot, idx) => (
+                                <div key={`${slot.id}-${idx}`} className="routine-proposal-slot">
+                                  <span className="routine-proposal-slot-time">
+                                    {slot.start}
+                                    {slot.end ? ` – ${slot.end}` : ''}
+                                  </span>
+                                  <span className="routine-proposal-slot-title">{slot.title}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="routine-proposal-actions">
+                        <button
+                          type="button"
+                          className={`primary-btn routine-proposal-apply-btn ${msg.examPlanApplied ? 'applied' : ''}`}
+                          disabled={Boolean(msg.examPlanApplied)}
+                          onClick={() => handleApplyExamPlan(msg.id, ep)}
+                        >
+                          {msg.examPlanApplied ? (
+                            <>
+                              <Check size={14} />{' '}
+                              {isLocal ? 'Added to secondary tests' : 'Applied across app'}
+                            </>
+                          ) : isLocal ? (
+                            'Add as secondary test (keep main exam)'
+                          ) : (
+                            'Apply full exam plan to app'
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {msg.routineProposal && msg.routineProposal.days.length > 0 && (() => {
                   const proposal = msg.routineProposal;
@@ -638,6 +988,9 @@ export const RoutineAssistantChat: React.FC<RoutineAssistantChatProps> = ({
                       <div className="routine-proposal-days">
                         {proposal.days.map((day) => {
                           const isApplied = appliedSet.has(day.key);
+                          const currentDay = currentWeeklySystem[day.key];
+                          const curSlots = currentDay?.slots.length ?? 0;
+                          const curTarget = currentDay?.selfStudyTarget || '—';
                           return (
                             <div key={day.key} className="routine-proposal-day-block">
                               <div className="routine-proposal-day-top">
@@ -664,10 +1017,29 @@ export const RoutineAssistantChat: React.FC<RoutineAssistantChatProps> = ({
                                 )}
                               </div>
 
+                              <div className="diff-grid compact">
+                                <div className="diff-col current">
+                                  <div className="diff-col-label">Current</div>
+                                  <div className="diff-item">
+                                    <span className="diff-val">
+                                      {curSlots} blocks · {curTarget}
+                                    </span>
+                                  </div>
+                                </div>
+                                <div className="diff-col proposed">
+                                  <div className="diff-col-label">Proposed</div>
+                                  <div className="diff-item">
+                                    <span className="diff-val diff-changed">
+                                      {day.slots.length} blocks · {day.selfStudyTarget}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+
                               {isExpanded && (
                                 <div className="routine-proposal-slots">
-                                  {day.slots.map((slot) => (
-                                    <div key={slot.id} className="routine-proposal-slot">
+                                  {day.slots.map((slot, idx) => (
+                                    <div key={`${slot.id}-${idx}`} className="routine-proposal-slot">
                                       <span className="routine-proposal-slot-time">
                                         {slot.start}
                                         {slot.end ? ` – ${slot.end}` : ''}
@@ -713,7 +1085,11 @@ export const RoutineAssistantChat: React.FC<RoutineAssistantChatProps> = ({
           <div className="routine-chat-msg assistant">
             <div className="routine-chat-bubble routine-chat-typing">
               <Loader2 size={14} className="routine-chat-spin" />
-              <span>Building your routine…</span>
+              <span>
+                {model === 'gemini-helium' && researchMode !== 'off'
+                  ? 'Researching exam details & building your plan…'
+                  : 'Building your study plan…'}
+              </span>
             </div>
           </div>
         )}

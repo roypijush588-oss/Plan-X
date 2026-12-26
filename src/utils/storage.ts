@@ -1,4 +1,5 @@
-import type { DayKey, DayPlanData, RoutineSlot, SlotCategory } from '../data/studySystem';
+import type { DayKey, DayPlanData, ExamItem, PhaseInfo, RoutineSlot, SlotCategory } from '../data/studySystem';
+import { sanitizeAlarmSoundId } from './alarmSounds';
 
 export interface StudyTask {
   id: number;
@@ -29,6 +30,22 @@ export interface AppState {
   customAlarmSoundLabel?: string;
   examChecklist?: Record<string, boolean>;
   customWeeklySystem?: Partial<Record<DayKey, DayPlanData>>;
+  examStartDate?: string;
+  examName?: string;
+  customExams?: ExamItem[];
+  customPhases?: PhaseInfo[];
+  secondaryExams?: SecondaryExam[];
+}
+
+export interface SecondaryExam {
+  id: string;
+  title: string;
+  date: string;
+  subject: string;
+  syllabus?: string;
+  marks?: number;
+  source: 'manual' | 'ai';
+  papers?: ExamItem[];
 }
 
 export interface StoredTimerState {
@@ -63,6 +80,11 @@ export const createEmptyAppState = (): AppState => ({
   customAlarmSoundLabel: '',
   examChecklist: {},
   customWeeklySystem: {},
+  examStartDate: '',
+  examName: '',
+  customExams: [],
+  customPhases: [],
+  secondaryExams: [],
 });
 
 const isPlainObject = (val: unknown): val is Record<string, unknown> =>
@@ -81,8 +103,8 @@ const sanitizeTasks = (raw: unknown): StudyTask[] => {
         ? item.id
         : Date.now() + i;
     const date =
-      typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date)
-        ? item.date
+      typeof item.date === 'string' && isValidISODate(item.date.trim())
+        ? item.date.trim()
         : '';
     if (!date) continue;
     const subject =
@@ -90,7 +112,7 @@ const sanitizeTasks = (raw: unknown): StudyTask[] => {
         ? item.subject.trim()
         : 'Other';
     const time =
-      typeof item.time === 'string' && /^\d{2}:\d{2}$/.test(item.time)
+      typeof item.time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(item.time)
         ? item.time
         : undefined;
     const duration =
@@ -116,8 +138,8 @@ const sanitizeSessions = (raw: unknown): FocusSession[] => {
   for (const item of raw) {
     if (!isPlainObject(item)) continue;
     const date =
-      typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date)
-        ? item.date
+      typeof item.date === 'string' && isValidISODate(item.date.trim())
+        ? item.date.trim()
         : '';
     if (!date) continue;
     const minutes =
@@ -269,6 +291,97 @@ const sanitizeCustomWeeklySystem = (
   return result;
 };
 
+const isValidISODate = (raw: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
+  const [y, m, d] = raw.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+};
+
+const sanitizeCustomExams = (raw: unknown): ExamItem[] => {
+  if (!Array.isArray(raw)) return [];
+  const items: ExamItem[] = [];
+  for (const item of raw) {
+    if (!isPlainObject(item)) continue;
+    const rawDate = typeof item.date === 'string' ? item.date.trim() : '';
+    const date = isValidISODate(rawDate) ? rawDate : '';
+    const subject = typeof item.subject === 'string' ? item.subject.trim().slice(0, 80) : '';
+    const day = typeof item.day === 'string' ? item.day.trim().slice(0, 20) : '';
+    if (!date || !subject) continue;
+    items.push({ date, day, subject });
+  }
+  return items.sort((a, b) => a.date.localeCompare(b.date)).slice(0, 24);
+};
+
+const sanitizeCustomPhases = (raw: unknown): PhaseInfo[] => {
+  if (!Array.isArray(raw)) return [];
+  const phases: PhaseInfo[] = [];
+  for (let i = 0; i < raw.length && phases.length < 10; i++) {
+    const item = raw[i];
+    if (!isPlainObject(item)) continue;
+    const title = typeof item.title === 'string' ? item.title.trim().slice(0, 80) : '';
+    const period = typeof item.period === 'string' ? item.period.trim().slice(0, 60) : '';
+    if (!title) continue;
+    const bullets = Array.isArray(item.bullets)
+      ? item.bullets
+          .filter((b): b is string => typeof b === 'string' && b.trim().length > 0)
+          .map((b) => b.trim().slice(0, 180))
+          .slice(0, 8)
+      : [];
+    phases.push({
+      phase: typeof item.phase === 'number' && Number.isFinite(item.phase) ? item.phase : i + 1,
+      period,
+      title,
+      mission: typeof item.mission === 'string' ? item.mission.trim().slice(0, 140) : '',
+      tagline: typeof item.tagline === 'string' ? item.tagline.trim().slice(0, 180) : '',
+      bullets,
+    });
+  }
+  return phases;
+};
+
+
+const sanitizeSecondaryExams = (raw: unknown): SecondaryExam[] => {
+  if (!Array.isArray(raw)) return [];
+  const items: SecondaryExam[] = [];
+  for (let i = 0; i < raw.length && items.length < 40; i++) {
+    const item = raw[i];
+    if (!isPlainObject(item)) continue;
+    const title = typeof item.title === 'string' ? item.title.trim().slice(0, 100) : '';
+    const rawDate = typeof item.date === 'string' ? item.date.trim() : '';
+    const date = isValidISODate(rawDate) ? rawDate : '';
+    if (!title || !date) continue;
+    const subject =
+      typeof item.subject === 'string' && item.subject.trim()
+        ? item.subject.trim().slice(0, 60)
+        : 'Multiple';
+    const syllabus =
+      typeof item.syllabus === 'string' && item.syllabus.trim()
+        ? item.syllabus.trim().slice(0, 200)
+        : undefined;
+    const marks =
+      typeof item.marks === 'number' && Number.isFinite(item.marks) && item.marks > 0
+        ? Math.min(1000, Math.round(item.marks))
+        : undefined;
+    const papers = sanitizeCustomExams(item.papers);
+    const id =
+      typeof item.id === 'string' && item.id.trim()
+        ? item.id.trim().slice(0, 64)
+        : `sec-${Date.now()}-${i}`;
+    items.push({
+      id,
+      title,
+      date,
+      subject,
+      ...(syllabus ? { syllabus } : {}),
+      ...(marks ? { marks } : {}),
+      source: item.source === 'ai' ? 'ai' : 'manual',
+      ...(papers.length > 0 ? { papers } : {}),
+    });
+  }
+  return items.sort((a, b) => a.date.localeCompare(b.date));
+};
+
 const isRecognizedAppPayload = (raw: unknown): raw is Record<string, unknown> => {
   if (!isPlainObject(raw)) return false;
   return (
@@ -277,7 +390,10 @@ const isRecognizedAppPayload = (raw: unknown): raw is Record<string, unknown> =>
     'routineChecks' in raw ||
     'reminderTime' in raw ||
     'examChecklist' in raw ||
-    'customWeeklySystem' in raw
+    'customWeeklySystem' in raw ||
+    'examStartDate' in raw ||
+    'customExams' in raw ||
+    'secondaryExams' in raw
   );
 };
 
@@ -307,7 +423,7 @@ export const normalizeAppState = (raw: unknown): AppState | null => {
   }
 
   const reminderRaw =
-    typeof raw.reminderTime === 'string' && /^\d{2}:\d{2}$/.test(raw.reminderTime)
+    typeof raw.reminderTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(raw.reminderTime)
       ? raw.reminderTime
       : '19:00';
 
@@ -316,10 +432,7 @@ export const normalizeAppState = (raw: unknown): AppState | null => {
       ? raw.motivationalNotificationsEnabled
       : true;
 
-  const alarmSoundId =
-    typeof raw.alarmSoundId === 'string' && raw.alarmSoundId.trim()
-      ? raw.alarmSoundId.trim()
-      : 'classic_chime';
+  const alarmSoundId = sanitizeAlarmSoundId(raw.alarmSoundId);
 
   const customAlarmSoundUri =
     typeof raw.customAlarmSoundUri === 'string' ? raw.customAlarmSoundUri.trim() : '';
@@ -338,6 +451,14 @@ export const normalizeAppState = (raw: unknown): AppState | null => {
     customAlarmSoundLabel,
     examChecklist: sanitizeExamChecklist(raw.examChecklist),
     customWeeklySystem: sanitizeCustomWeeklySystem(raw.customWeeklySystem),
+    examStartDate:
+      typeof raw.examStartDate === 'string' && isValidISODate(raw.examStartDate.trim())
+        ? raw.examStartDate.trim()
+        : '',
+    examName: typeof raw.examName === 'string' ? raw.examName.trim().slice(0, 60) : '',
+    customExams: sanitizeCustomExams(raw.customExams),
+    customPhases: sanitizeCustomPhases(raw.customPhases),
+    secondaryExams: sanitizeSecondaryExams(raw.secondaryExams),
   };
 };
 
@@ -347,6 +468,10 @@ export const hasMeaningfulAppData = (state: AppState): boolean => {
   if (state.motivationalNotificationsEnabled === false) return true;
   if (state.alarmSoundId && state.alarmSoundId !== 'classic_chime') return true;
   if (state.customAlarmSoundUri) return true;
+  if (state.examStartDate || state.examName) return true;
+  if (state.customExams && state.customExams.length > 0) return true;
+  if (state.customPhases && state.customPhases.length > 0) return true;
+  if (state.secondaryExams && state.secondaryExams.length > 0) return true;
   if (state.customWeeklySystem && Object.keys(state.customWeeklySystem).length > 0) {
     return true;
   }
@@ -611,5 +736,20 @@ export const mergeAppStates = (base: AppState, extra: AppState): AppState => {
       ...(base.customWeeklySystem || {}),
       ...(extra.customWeeklySystem || {}),
     },
+    examStartDate: extra.examStartDate || base.examStartDate || '',
+    examName: extra.examName || base.examName || '',
+    customExams:
+      extra.customExams && extra.customExams.length > 0
+        ? extra.customExams
+        : base.customExams || [],
+    customPhases:
+      extra.customPhases && extra.customPhases.length > 0
+        ? extra.customPhases
+        : base.customPhases || [],
+    secondaryExams: Array.from(
+      new Map(
+        [...(base.secondaryExams || []), ...(extra.secondaryExams || [])].map((e) => [e.id, e])
+      ).values()
+    ).sort((a, b) => a.date.localeCompare(b.date)),
   };
 };

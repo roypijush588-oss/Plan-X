@@ -11,25 +11,39 @@ import {
   Coffee,
   Dumbbell,
   GraduationCap,
+  MessageSquareText,
   Moon,
   Play,
+  Plus,
   Settings,
   Sparkles,
   Square,
+  Trash2,
   Volume2,
 } from 'lucide-react';
 import {
   DayKey,
   DayPlanData,
   EXAMS,
+  PHASES,
   RoutineSlot,
   SlotCategory,
   WEEKLY_SYSTEM,
   getTodayDayKey,
 } from './data/studySystem';
-import { RoutineAssistantChat } from './components/RoutineAssistantChat';
+import {
+  ExamPlanProposal,
+  RoutineAssistantChat,
+} from './components/RoutineAssistantChat';
+import { ExamPlanModal } from './components/ExamPlanModal';
+import {
+  PersonalizedStudyPlanResult,
+  formatExamLongDate,
+  isValidISODate,
+} from './utils/examPlan';
 import {
   AppState,
+  SecondaryExam,
   StoredTimerState,
   StudyTask,
   TIMER_STORAGE_KEY,
@@ -86,6 +100,7 @@ type PageId =
   | 'overview'
   | 'planner'
   | 'routine'
+  | 'chat'
   | 'timer'
   | 'analytics'
   | 'updates'
@@ -199,7 +214,7 @@ const fmtDate = (iso: string): string =>
 const minsText = (m: number): string => `${Math.floor(m / 60)}h ${m % 60}m`;
 
 const formatTime12h = (hhmm?: string): string => {
-  if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return '';
+  if (!hhmm || !/^([01]\d|2[0-3]):[0-5]\d$/.test(hhmm)) return '';
   const [hStr, mStr] = hhmm.split(':');
   const h = Number(hStr);
   const amPm = h >= 12 ? 'PM' : 'AM';
@@ -208,7 +223,7 @@ const formatTime12h = (hhmm?: string): string => {
 };
 
 const computeTaskTriggerMillis = (dateISO: string, timeHHmm?: string): number | null => {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateISO) || !timeHHmm || !/^\d{2}:\d{2}$/.test(timeHHmm)) {
+  if (!isValidISODate(dateISO) || !timeHHmm || !/^([01]\d|2[0-3]):[0-5]\d$/.test(timeHHmm)) {
     return null;
   }
   const [y, mo, d] = dateISO.split('-').map(Number);
@@ -244,24 +259,38 @@ const getBatteryCompletionVars = (percent: number): React.CSSProperties => {
 };
 
 const dayDiff = (date: string): number => {
+  if (!isValidISODate(date)) return 0;
   const a = new Date(`${todayISO()}T00:00:00`);
   const b = new Date(`${date}T00:00:00`);
-  return Math.max(0, Math.ceil((b.getTime() - a.getTime()) / 86400000));
+  const utcA = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate());
+  const utcB = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate());
+  return Math.round((utcB - utcA) / 86400000);
 };
 
 const parseTimeToMinutes = (timeStr?: string): number | null => {
   if (!timeStr) return null;
-  const m = timeStr.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
-  if (!m) return null;
-  let h = Number(m[1]);
-  const mins = Number(m[2]);
-  const mer = m[3].toUpperCase();
-  if (mer === 'AM') {
-    if (h === 12) h = 0;
-  } else if (h !== 12) {
-    h += 12;
+  const trimmed = timeStr.trim();
+  const m12 = trimmed.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (m12) {
+    let h = Number(m12[1]);
+    const mins = Number(m12[2]);
+    const mer = m12[3].toUpperCase();
+    if (h < 1 || h > 12 || mins > 59) return null;
+    if (mer === 'AM') {
+      if (h === 12) h = 0;
+    } else if (h !== 12) {
+      h += 12;
+    }
+    return h * 60 + mins;
   }
-  return h * 60 + mins;
+  const m24 = trimmed.match(/^(\d{1,2}):(\d{2})$/);
+  if (m24) {
+    const h = Number(m24[1]);
+    const mins = Number(m24[2]);
+    if (h < 0 || h > 23 || mins > 59) return null;
+    return h * 60 + mins;
+  }
+  return null;
 };
 
 const DAY_INDEX_MAP: DayKey[] = [
@@ -666,6 +695,13 @@ export default function App() {
   const [selectedDate, setSelectedDate] = useState<string>(todayISO);
   const [calendarMode, setCalendarMode] = useState<CalendarMode>('week');
   const [calendarAnchor, setCalendarAnchor] = useState<string>(todayISO);
+  const [examPlanModalOpen, setExamPlanModalOpen] = useState(false);
+  const [addingSecondary, setAddingSecondary] = useState(false);
+  const [secTitle, setSecTitle] = useState('');
+  const [secDate, setSecDate] = useState(todayISO);
+  const [secSubject, setSecSubject] = useState('Mathematics');
+  const [secMarks, setSecMarks] = useState('');
+  const [secSyllabus, setSecSyllabus] = useState('');
   const plannerTopRef = useRef<HTMLDivElement | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -683,6 +719,14 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => {
       setToastVisible(false);
     }, 2400);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
   }, []);
 
   // Persist state to primary localStorage, rolling shadow backup, and IndexedDB mirror
@@ -806,21 +850,25 @@ export default function App() {
       if (reminderTimeoutRef.current !== null) {
         window.clearTimeout(reminderTimeoutRef.current);
       }
-      const [h, m] = cleanTime.split(':').map(Number);
+      const match = cleanTime.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+      const h = match ? Number(match[1]) : 19;
+      const m = match ? Number(match[2]) : 0;
+      const safeTime = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
       const now = new Date();
       const next = new Date();
       next.setHours(h, m, 0, 0);
       if (next <= now) {
         next.setDate(next.getDate() + 1);
       }
+      const delayMs = Math.max(1000, next.getTime() - now.getTime());
       reminderTimeoutRef.current = window.setTimeout(() => {
         if ('Notification' in window && Notification.permission === 'granted') {
           new Notification('Madhyamik Focus', {
             body: 'Your planned study time is here. Open your study plan and choose one small task.',
           });
         }
-        scheduleReminder(cleanTime);
-      }, next.getTime() - now.getTime());
+        scheduleReminder(safeTime);
+      }, delayMs);
     },
     [nativeAndroid]
   );
@@ -1055,7 +1103,7 @@ export default function App() {
         ? `${days[0].label} routine updated`
         : `Updated routine for ${days.length} days`
     );
-  }, []);
+  }, [showToast]);
 
   const resetRoutineToDefault = useCallback(() => {
     setState((prev) => ({
@@ -1063,7 +1111,7 @@ export default function App() {
       customWeeklySystem: {},
     }));
     showToast('Restored default weekly routine');
-  }, []);
+  }, [showToast]);
 
   const getDayProgress = useCallback(
     (iso: string) => {
@@ -1193,6 +1241,10 @@ export default function App() {
   } | null>(initTimer.expiredSession);
   const [focusSubject, setFocusSubject] = useState(initTimer.focusSubject);
   const [focusTopic, setFocusTopic] = useState(initTimer.focusTopic);
+  const durationSecRef = useRef(durationSec);
+  durationSecRef.current = durationSec;
+  const focusSubjectRef = useRef(focusSubject);
+  focusSubjectRef.current = focusSubject;
   const audioCtxRef = useRef<AudioContext | null>(null);
   const endAtRef = useRef<number | null>(initTimer.endAt);
   const completedRef = useRef(Boolean(initTimer.expiredSession));
@@ -1425,8 +1477,11 @@ export default function App() {
         setTimerRunning(false);
         setTimerActive(true);
         setRemainingSec(0);
-        const mins = Math.max(1, Math.round((nativeState.timerDurationSec || durationSec) / 60));
-        const subj = nativeState.timerSubject || focusSubject;
+        const mins = Math.max(
+          1,
+          Math.round((nativeState.timerDurationSec || durationSecRef.current) / 60)
+        );
+        const subj = nativeState.timerSubject || focusSubjectRef.current;
         const topic = (nativeState.timerTopic || '').trim();
         setCompletedSessionInfo({ mins, subject: subj, topic });
         if (nativeState.ringingActive) {
@@ -1464,7 +1519,7 @@ export default function App() {
         setTimerRunning(true);
       }
     },
-    [durationSec, focusSubject, showToast]
+    [showToast]
   );
 
   useEffect(() => {
@@ -1688,6 +1743,7 @@ export default function App() {
       endAtRef.current = Date.now() + remainingSecRef.current * 1000;
     }
 
+    let id: number | null = null;
     const tick = () => {
       if (!endAtRef.current) return;
       const secsLeft = Math.max(0, Math.ceil((endAtRef.current - Date.now()) / 1000));
@@ -1695,7 +1751,10 @@ export default function App() {
       if (secsLeft <= 0 && !completedRef.current) {
         completedRef.current = true;
         endAtRef.current = null;
-        window.clearInterval(id);
+        if (id !== null) {
+          window.clearInterval(id);
+          id = null;
+        }
         setTimerRunning(false);
         const mins = Math.max(1, Math.round(durationSec / 60));
         setCompletedSessionInfo({
@@ -1730,11 +1789,15 @@ export default function App() {
     };
 
     tick();
-    const id = window.setInterval(tick, 250);
+    if (!completedRef.current) {
+      id = window.setInterval(tick, 250);
+    }
     window.addEventListener('focus', tick);
     document.addEventListener('visibilitychange', tick);
     return () => {
-      window.clearInterval(id);
+      if (id !== null) {
+        window.clearInterval(id);
+      }
       window.removeEventListener('focus', tick);
       document.removeEventListener('visibilitychange', tick);
     };
@@ -1828,18 +1891,248 @@ export default function App() {
   // Derived metrics
   const todayPillText = useMemo(
     () =>
-      new Date().toLocaleDateString('en-IN', {
+      new Date(`${today}T12:00:00`).toLocaleDateString('en-IN', {
         weekday: 'short',
         day: 'numeric',
         month: 'short',
         year: 'numeric',
       }),
-    []
+    [today]
   );
 
+  const effectiveExams = useMemo(
+    () =>
+      state.customExams && state.customExams.length > 0 ? state.customExams : EXAMS,
+    [state.customExams]
+  );
+
+  const effectiveExamStartDate = state.examStartDate || effectiveExams[0]?.date || '2027-03-02';
+  const effectiveExamName = state.examName || 'Madhyamik 2027';
+  const effectivePhases = useMemo(
+    () =>
+      state.customPhases && state.customPhases.length > 0 ? state.customPhases : PHASES,
+    [state.customPhases]
+  );
+  const hasCustomExamPlan = Boolean(
+    state.examStartDate ||
+      state.examName ||
+      (state.customExams && state.customExams.length > 0)
+  );
+  const rawDaysToFirstExam = dayDiff(effectiveExamStartDate);
+  const daysToFirstExam = Math.max(0, rawDaysToFirstExam);
+
+  const applyPersonalizedExamPlan = useCallback(
+    (
+      plan: PersonalizedStudyPlanResult,
+      options: { updateWeeklyRoutine: boolean; addMilestoneTasks: boolean }
+    ) => {
+      let addedCount = 0;
+      setState((prev) => {
+        const nextTasks = [...prev.tasks];
+        if (options.addMilestoneTasks && plan.milestoneTasks.length > 0) {
+          const existingKeys = new Set(
+            nextTasks.map((t) => `${t.date}|${t.title.toLowerCase().trim()}`)
+          );
+          for (const task of plan.milestoneTasks) {
+            const key = `${task.date}|${task.title.toLowerCase().trim()}`;
+            if (!existingKeys.has(key)) {
+              existingKeys.add(key);
+              nextTasks.push(task);
+              addedCount += 1;
+            }
+          }
+        }
+        return {
+          ...prev,
+          examName: plan.examName,
+          examStartDate: plan.examStartDate,
+          customExams: plan.exams,
+          customPhases: plan.phases,
+          ...(options.updateWeeklyRoutine
+            ? { customWeeklySystem: plan.weeklySystem }
+            : {}),
+          tasks: nextTasks,
+        };
+      });
+      showToast(
+        addedCount > 0
+          ? `Study plan updated · ${addedCount} milestone tasks added`
+          : `Study plan updated for ${formatExamLongDate(plan.examStartDate)}`
+      );
+    },
+    [showToast]
+  );
+
+  const applyAiExamPlan = useCallback(
+    (proposal: ExamPlanProposal) => {
+      let addedCount = 0;
+      const baseId = Date.now();
+      const isLocal = proposal.examType === 'local';
+
+      setState((prev) => {
+        const nextTasks = [...prev.tasks];
+        if (proposal.milestoneTasks.length > 0) {
+          const existingKeys = new Set(
+            nextTasks.map((t) => `${t.date}|${t.title.toLowerCase().trim()}`)
+          );
+          proposal.milestoneTasks.forEach((t, idx) => {
+            const key = `${t.date}|${t.title.toLowerCase().trim()}`;
+            if (!existingKeys.has(key)) {
+              existingKeys.add(key);
+              nextTasks.push({
+                id: baseId + idx,
+                date: t.date,
+                ...(t.time ? { time: t.time } : {}),
+                subject: t.subject,
+                title: t.title,
+                duration: t.duration,
+                done: false,
+              });
+              addedCount += 1;
+            }
+          });
+        }
+
+        if (isLocal) {
+          const nextSecondary: SecondaryExam[] = [...(prev.secondaryExams || [])];
+          const primarySubject =
+            proposal.exams[0]?.subject ||
+            (proposal.exams.length > 1 ? 'Multiple subjects' : 'General');
+          const syllabusSummary =
+            proposal.exams.length > 1
+              ? proposal.exams.map((p) => `${p.subject} (${p.date.slice(5)})`).join(', ')
+              : proposal.summary;
+
+          const dedupeKey = `${proposal.examName.toLowerCase().trim()}|${proposal.examStartDate}`;
+          const alreadyExists = nextSecondary.some(
+            (ex) => `${ex.title.toLowerCase().trim()}|${ex.date}` === dedupeKey
+          );
+          if (!alreadyExists) {
+            nextSecondary.push({
+              id: `sec-ai-${baseId}`,
+              title: proposal.examName,
+              date: proposal.examStartDate,
+              subject: primarySubject,
+              syllabus: syllabusSummary ? syllabusSummary.slice(0, 180) : undefined,
+              source: 'ai',
+              papers: proposal.exams,
+            });
+            nextSecondary.sort((a, b) => a.date.localeCompare(b.date));
+          }
+
+          return {
+            ...prev,
+            secondaryExams: nextSecondary,
+            tasks: nextTasks,
+          };
+        }
+
+        const nextWeekly: Partial<Record<DayKey, DayPlanData>> = {
+          ...(prev.customWeeklySystem || {}),
+        };
+        for (const day of proposal.days) {
+          nextWeekly[day.key] = day;
+        }
+
+        return {
+          ...prev,
+          examName: proposal.examName,
+          examStartDate: proposal.examStartDate,
+          customExams: proposal.exams,
+          ...(proposal.phases.length > 0 ? { customPhases: proposal.phases } : {}),
+          ...(proposal.days.length > 0 ? { customWeeklySystem: nextWeekly } : {}),
+          tasks: nextTasks,
+        };
+      });
+
+      if (isLocal) {
+        showToast(
+          addedCount > 0
+            ? `Added secondary test · ${addedCount} milestones · Main exam kept unchanged`
+            : `Added secondary test · Main exam kept unchanged`
+        );
+      } else {
+        showToast(
+          addedCount > 0
+            ? `${proposal.examName} plan applied · ${addedCount} milestones added`
+            : `${proposal.examName} plan applied across the app`
+        );
+      }
+    },
+    [showToast]
+  );
+
+  const sortedSecondaryExams = useMemo(
+    () =>
+      [...(state.secondaryExams || [])].sort((a, b) => a.date.localeCompare(b.date)),
+    [state.secondaryExams]
+  );
+
+  const nextSecondaryExam = useMemo(
+    () => sortedSecondaryExams.find((ex) => ex.date >= today) || null,
+    [sortedSecondaryExams, today]
+  );
+
+  const addSecondaryExam = (e: React.FormEvent) => {
+    e.preventDefault();
+    const title = secTitle.trim();
+    if (!title || !isValidISODate(secDate)) {
+      showToast('Enter a test name and valid date');
+      return;
+    }
+    const dedupeKey = `${title.toLowerCase()}|${secDate}`;
+    if ((state.secondaryExams || []).some((ex) => `${ex.title.toLowerCase().trim()}|${ex.date}` === dedupeKey)) {
+      showToast('That test is already listed for this date');
+      return;
+    }
+    const parsedMarks = secMarks.trim() ? Number(secMarks.trim()) : undefined;
+    const item: SecondaryExam = {
+      id: `sec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title,
+      date: secDate,
+      subject: secSubject || 'Multiple subjects',
+      ...(secSyllabus.trim() ? { syllabus: secSyllabus.trim() } : {}),
+      ...(parsedMarks && Number.isFinite(parsedMarks) && parsedMarks > 0
+        ? { marks: Math.min(1000, Math.round(parsedMarks)) }
+        : {}),
+      source: 'manual',
+    };
+    setState((prev) => ({
+      ...prev,
+      secondaryExams: [...(prev.secondaryExams || []), item].sort((a, b) =>
+        a.date.localeCompare(b.date)
+      ),
+    }));
+    setSecTitle('');
+    setSecMarks('');
+    setSecSyllabus('');
+    setAddingSecondary(false);
+    showToast(`Added "${title}" to secondary tests`);
+  };
+
+  const deleteSecondaryExam = (id: string) => {
+    setState((prev) => ({
+      ...prev,
+      secondaryExams: (prev.secondaryExams || []).filter((ex) => ex.id !== id),
+    }));
+    showToast('Secondary test removed');
+  };
+
+  const resetExamPlanToDefault = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      examName: '',
+      examStartDate: '',
+      customExams: [],
+      customPhases: [],
+      customWeeklySystem: {},
+    }));
+    showToast('Restored default Madhyamik 2027 schedule');
+  }, [showToast]);
+
   const currentExam = useMemo(
-    () => EXAMS.find((x) => x.date >= today) || EXAMS[EXAMS.length - 1],
-    [today]
+    () => effectiveExams.find((x) => x.date >= today) || effectiveExams[effectiveExams.length - 1],
+    [effectiveExams, today]
   );
 
   const weekSessions = useMemo(() => {
@@ -2004,7 +2297,10 @@ export default function App() {
     }
   };
 
-  const crumbLabel = `Workspace / ${activePage[0].toUpperCase() + activePage.slice(1)}`;
+  const crumbLabel =
+    activePage === 'chat'
+      ? 'Workspace / Routine Chat'
+      : `Workspace / ${activePage[0].toUpperCase() + activePage.slice(1)}`;
 
   const renderSlotRow = (
     slot: RoutineSlot,
@@ -2052,7 +2348,9 @@ export default function App() {
           <BrandLogo />
           <div>
             <div className="brand-name">Madhyamik Focus</div>
-            <div className="brand-sub">CLASS 10 · WBBSE 2027</div>
+            <div className="brand-sub">
+              {hasCustomExamPlan ? effectiveExamName.toUpperCase() : 'CLASS 10 · WBBSE 2027'}
+            </div>
           </div>
         </div>
         <div className="nav-label">Workspace</div>
@@ -2077,6 +2375,16 @@ export default function App() {
             onClick={() => navigate('routine')}
           >
             <span className="nav-ico">▤</span>Exam Routine
+          </button>
+          <button
+            type="button"
+            className={`nav-btn ${activePage === 'chat' ? 'active' : ''}`}
+            onClick={() => navigate('chat')}
+          >
+            <span className="nav-ico">
+              <MessageSquareText size={15} />
+            </span>
+            Routine Chat
           </button>
           <button
             type="button"
@@ -2152,17 +2460,32 @@ export default function App() {
         <section className={`page ${activePage === 'overview' ? 'active' : ''}`}>
           <div className="hero">
             <div className="hero-left">
-              <div className="eyebrow">Your exam journey · 2027</div>
+              <div className="eyebrow">
+                Your exam journey · {effectiveExamStartDate.slice(0, 4)}
+              </div>
               <h1>Make every study session count.</h1>
               <p>
-                Your personal space to plan chapters, stay consistent and track your Madhyamik preparation.
+                Your personal space to plan chapters, stay consistent and prepare for {effectiveExamName}.
               </p>
             </div>
             <div className="hero-right">
-              <div className="count-num">{dayDiff('2027-03-02')}</div>
+              <div className="count-num">{rawDaysToFirstExam < 0 ? 'Done' : daysToFirstExam}</div>
               <div>
-                <div className="count-label">Days to first paper</div>
-                <div className="count-date">02 March 2027</div>
+                <div className="count-label">
+                  {rawDaysToFirstExam < 0
+                    ? 'Exam completed'
+                    : rawDaysToFirstExam === 0
+                      ? 'Exam day!'
+                      : 'Days to first paper'}
+                </div>
+                <div className="count-date">{formatExamLongDate(effectiveExamStartDate)}</div>
+                <button
+                  type="button"
+                  className="hero-exam-btn"
+                  onClick={() => setExamPlanModalOpen(true)}
+                >
+                  {hasCustomExamPlan ? 'Change exam date' : 'Set exam date'}
+                </button>
               </div>
             </div>
           </div>
@@ -2204,6 +2527,33 @@ export default function App() {
               <div className="stat-note">{fmtDate(currentExam.date)}</div>
             </div>
           </div>
+
+          {nextSecondaryExam && (() => {
+            const diff = dayDiff(nextSecondaryExam.date);
+            return (
+              <div className="overview-secondary-strip">
+                <div className="overview-secondary-left">
+                  <span className="tag amber">Secondary test</span>
+                  <div className="overview-secondary-text">
+                    <strong>{nextSecondaryExam.title}</strong> · {nextSecondaryExam.subject} ·{' '}
+                    {fmtDate(nextSecondaryExam.date)}
+                  </div>
+                </div>
+                <div className="overview-secondary-right">
+                  <span className="overview-secondary-days">
+                    {diff === 0 ? 'Today' : `${diff}d left`}
+                  </span>
+                  <button
+                    type="button"
+                    className="text-link"
+                    onClick={() => navigate('routine')}
+                  >
+                    View all ({sortedSecondaryExams.length}) →
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
 
           <div className="card">
             <div className="card-head">
@@ -2619,10 +2969,26 @@ export default function App() {
 
         {/* Routine */}
         <section className={`page ${activePage === 'routine' ? 'active' : ''}`}>
-          <div className="section-title">Madhyamik 2027 · Exam Routine</div>
-          <p className="section-desc">
-            Revised programme dated 2 November 2026 · WBBSE Memo No. 16/Pres/26.
-          </p>
+          <div className="routine-page-head">
+            <div>
+              <div className="section-title">{effectiveExamName} · Exam Routine</div>
+              <p className="section-desc">
+                {hasCustomExamPlan
+                  ? rawDaysToFirstExam < 0
+                    ? `Personalized schedule starting ${formatExamLongDate(effectiveExamStartDate)} · Completed.`
+                    : `Personalized schedule starting ${formatExamLongDate(effectiveExamStartDate)} · ${daysToFirstExam} day${daysToFirstExam === 1 ? '' : 's'} remaining.`
+                  : 'Revised programme dated 2 November 2026 · WBBSE Memo No. 16/Pres/26.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="primary-btn routine-edit-date-btn"
+              onClick={() => setExamPlanModalOpen(true)}
+            >
+              <CalendarDays size={15} />
+              {hasCustomExamPlan ? 'Change exam date' : 'Set my exam date'}
+            </button>
+          </div>
           <div className="card">
             <div className="card-head">
               <div>
@@ -2631,30 +2997,51 @@ export default function App() {
                   One paper per day · first 15 minutes are for reading the question paper.
                 </div>
               </div>
-              <span className="tag teal">Revised schedule</span>
+              <span className="tag teal">
+                {hasCustomExamPlan ? 'Personalized schedule' : 'Revised schedule'}
+              </span>
             </div>
             <div className="routine">
-              {EXAMS.map((x) => (
-                <div
-                  key={x.date}
-                  className={`routine-row ${x.date === currentExam.date ? 'next' : ''}`}
-                >
-                  <div>
-                    <div className="routine-date">{fmtDate(x.date)}</div>
-                    <div className="routine-day">{x.day}</div>
-                  </div>
-                  <div>
-                    <div className="routine-subject">{x.subject}</div>
-                    <div className="routine-day">
-                      {x.date === currentExam.date ? 'Next scheduled paper' : 'Madhyamik 2027'}
+              {effectiveExams.map((x) => {
+                const diff = dayDiff(x.date);
+                const badgeText =
+                  diff < 0
+                    ? 'Completed'
+                    : diff === 0
+                      ? 'Today'
+                      : `${diff} day${diff === 1 ? '' : 's'} left`;
+                const isNextPaper = diff >= 0 && x.date === currentExam.date;
+                return (
+                  <div
+                    key={`${x.date}-${x.subject}`}
+                    className={`routine-row ${isNextPaper ? 'next' : ''}`}
+                  >
+                    <div>
+                      <div className="routine-date">{fmtDate(x.date)}</div>
+                      <div className="routine-day">{x.day}</div>
+                    </div>
+                    <div>
+                      <div className="routine-subject">{x.subject}</div>
+                      <div className="routine-day">
+                        {isNextPaper ? 'Next scheduled paper' : effectiveExamName}
+                      </div>
+                    </div>
+                    <div className="routine-time">
+                      <span
+                        className={`tag ${diff === 0 || (diff > 0 && isNextPaper) ? 'teal' : ''}`}
+                      >
+                        {badgeText}
+                      </span>
+                      <div className="routine-day mt-2">10:45 AM – 2:00 PM</div>
                     </div>
                   </div>
-                  <div className="routine-time">10:45 AM – 2:00 PM</div>
-                </div>
-              ))}
+                );
+              })}
             </div>
             <div className="notice mt-14">
-              The original programme states 10:45 AM–2:00 PM, with 10:45–11:00 AM for reading. Exam dates stay saved offline; external PDF and website links require an internet connection.
+              {hasCustomExamPlan
+                ? 'Your personalized exam schedule, countdown, and study roadmap stay saved offline on this device. You can edit individual paper dates or reset to the default WBBSE 2027 schedule anytime.'
+                : 'The original programme states 10:45 AM–2:00 PM, with 10:45–11:00 AM for reading. Exam dates stay saved offline; external PDF and website links require an internet connection.'}
             </div>
             <div className="update-actions">
               <a
@@ -2675,6 +3062,165 @@ export default function App() {
               >
                 Official WBBSE site ↗ (Requires internet)
               </a>
+            </div>
+          </div>
+
+          <div className="card mt-16">
+            <div className="card-head">
+              <div>
+                <div className="card-title">Secondary tests (school &amp; tuition)</div>
+                <div className="card-sub">
+                  Track unit tests, mocks, and tuition quizzes alongside your main exam without overwriting {effectiveExamName}.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="small-btn"
+                onClick={() => setAddingSecondary((prev) => !prev)}
+              >
+                <Plus size={12} /> {addingSecondary ? 'Close' : 'Add test'}
+              </button>
+            </div>
+
+            {addingSecondary && (
+              <form className="secondary-exam-form" onSubmit={addSecondaryExam}>
+                <div className="slot-inline-grid-wide">
+                  <input
+                    type="text"
+                    placeholder="Test name (e.g. School Unit Test 2)"
+                    value={secTitle}
+                    onChange={(e) => setSecTitle(e.target.value)}
+                    required
+                  />
+                  <input
+                    type="date"
+                    value={secDate}
+                    onChange={(e) => setSecDate(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="slot-inline-grid">
+                  <select value={secSubject} onChange={(e) => setSecSubject(e.target.value)}>
+                    {PLANNER_SUBJECTS.map((subj) => (
+                      <option key={subj} value={subj}>
+                        {subj}
+                      </option>
+                    ))}
+                    <option value="Multiple subjects">Multiple subjects</option>
+                  </select>
+                  <input
+                    type="number"
+                    min="1"
+                    max="1000"
+                    placeholder="Marks (optional)"
+                    value={secMarks}
+                    onChange={(e) => setSecMarks(e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    placeholder="Syllabus / chapters (optional)"
+                    value={secSyllabus}
+                    onChange={(e) => setSecSyllabus(e.target.value)}
+                  />
+                </div>
+                <div className="slot-inline-actions">
+                  <button
+                    type="button"
+                    className="small-btn"
+                    onClick={() => setAddingSecondary(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className="primary-btn small-primary">
+                    Save test
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {sortedSecondaryExams.length > 0 ? (
+              <div className="secondary-exam-list">
+                {sortedSecondaryExams.map((ex) => {
+                  const diff = dayDiff(ex.date);
+                  const badge =
+                    diff < 0
+                      ? 'Completed'
+                      : diff === 0
+                        ? 'Today'
+                        : `${diff} day${diff === 1 ? '' : 's'} left`;
+                  return (
+                    <div key={ex.id} className="secondary-exam-row">
+                      <div className="secondary-exam-main">
+                        <div className="secondary-exam-title-row">
+                          <span className="secondary-exam-title">{ex.title}</span>
+                          <span className={`tag ${ex.source === 'ai' ? 'teal' : ''}`}>
+                            {ex.source === 'ai' ? 'Chat' : 'Manual'}
+                          </span>
+                        </div>
+                        <div className="secondary-exam-meta">
+                          {fmtDate(ex.date)} · {ex.subject}
+                          {ex.marks ? ` · ${ex.marks} marks` : ''}
+                          {ex.syllabus ? ` · ${ex.syllabus}` : ''}
+                        </div>
+                      </div>
+                      <div className="secondary-exam-actions">
+                        <span className={`tag ${diff === 0 ? 'amber' : diff > 0 ? 'teal' : ''}`}>
+                          {badge}
+                        </span>
+                        <button
+                          type="button"
+                          className="slot-act-btn danger"
+                          onClick={() => deleteSecondaryExam(ex.id)}
+                          aria-label={`Remove ${ex.title}`}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="empty">
+                No secondary tests yet. Add one here or mention a school or tuition test in Routine Chat.
+              </div>
+            )}
+          </div>
+
+          <div className="card mt-16">
+            <div className="card-head">
+              <div>
+                <div className="card-title">Personalized study roadmap</div>
+                <div className="card-sub">
+                  {hasCustomExamPlan
+                    ? `Phases automatically mapped from today until ${formatExamLongDate(effectiveExamStartDate)}.`
+                    : 'Default Madhyamik 2027 preparation phases. Set your own exam date above to regenerate.'}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="text-link"
+                onClick={() => navigate('planner')}
+              >
+                Open planner →
+              </button>
+            </div>
+            <div className="roadmap-grid">
+              {effectivePhases.map((phase) => (
+                <div key={`${phase.phase}-${phase.title}`} className="roadmap-phase-card">
+                  <div className="roadmap-phase-top">
+                    <span className="tag teal">Phase {phase.phase}</span>
+                    <span className="roadmap-phase-period">{phase.period}</span>
+                  </div>
+                  <div className="roadmap-phase-title">{phase.title}</div>
+                  <div className="roadmap-phase-mission">{phase.mission}</div>
+                  <ul className="roadmap-phase-list">
+                    {phase.bullets.slice(0, 4).map((bullet, i) => (
+                      <li key={i}>{bullet}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
             </div>
           </div>
 
@@ -3105,20 +3651,37 @@ export default function App() {
           </div>
         </section>
 
+        {/* Routine Builder Chat */}
+        <section className={`page routine-chat-page ${activePage === 'chat' ? 'active' : ''}`}>
+          <div className="section-title">Routine Builder Chat</div>
+          <p className="section-desc">
+            Create or adjust your daily and weekly study routine through conversation, timetable uploads, or voice notes.
+          </p>
+          <RoutineAssistantChat
+            todayISO={today}
+            currentWeeklySystem={effectiveWeeklySystem}
+            customDayKeys={customRoutineDayKeys}
+            examContext={{
+              examName: effectiveExamName,
+              examStartDate: effectiveExamStartDate,
+              daysLeft: daysToFirstExam,
+              papers: effectiveExams,
+              secondaryCount: sortedSecondaryExams.length,
+            }}
+            onApplyRoutineDays={applyRoutineDays}
+            onApplyExamPlan={applyAiExamPlan}
+            onResetRoutine={resetRoutineToDefault}
+            onNotify={showToast}
+          />
+        </section>
+
         {/* Settings */}
         <section className={`page ${activePage === 'settings' ? 'active' : ''}`}>
           <div className="section-title">Settings &amp; Data</div>
           <p className="section-desc">
-            Build your routine by chat or file upload, manage reminders, and protect your study data.
+            Manage local reminders, install the app and protect your personal study data.
           </p>
-          <RoutineAssistantChat
-            currentWeeklySystem={effectiveWeeklySystem}
-            customDayKeys={customRoutineDayKeys}
-            onApplyRoutineDays={applyRoutineDays}
-            onResetRoutine={resetRoutineToDefault}
-            onNotify={showToast}
-          />
-          <div className="grid two-col mt-16">
+          <div className="grid two-col">
             <div className="card">
               <div className="card-title">Reminders</div>
               <div className="card-sub mb-15">
@@ -3525,6 +4088,16 @@ export default function App() {
         >
           <span>▤</span>Routine
         </button>
+        <button
+          type="button"
+          className={activePage === 'chat' ? 'active' : ''}
+          onClick={() => navigate('chat')}
+        >
+          <span className="mobile-nav-svg">
+            <MessageSquareText size={17} />
+          </span>
+          Chat
+        </button>
       </nav>
 
       {addTaskModalOpen && (
@@ -3714,6 +4287,18 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <ExamPlanModal
+        open={examPlanModalOpen}
+        todayISO={today}
+        currentExamName={effectiveExamName}
+        currentExamStartDate={effectiveExamStartDate}
+        currentExams={effectiveExams}
+        hasCustomPlan={hasCustomExamPlan}
+        onClose={() => setExamPlanModalOpen(false)}
+        onApplyPlan={applyPersonalizedExamPlan}
+        onResetDefault={resetExamPlanToDefault}
+      />
 
       <div className={`toast ${toastVisible ? 'show' : ''}`}>{toastMsg}</div>
     </div>

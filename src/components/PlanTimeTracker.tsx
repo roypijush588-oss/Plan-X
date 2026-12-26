@@ -53,14 +53,25 @@ const toISO = (d: Date): string =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 const parseTimeToMinutes = (timeStr: string): number | null => {
-  const match = timeStr.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
-  if (!match) return null;
-  let hours = Number(match[1]);
-  const mins = Number(match[2]);
-  const period = match[3].toUpperCase();
-  if (period === 'PM' && hours !== 12) hours += 12;
-  if (period === 'AM' && hours === 12) hours = 0;
-  return hours * 60 + mins;
+  const trimmed = timeStr.trim();
+  const match12 = trimmed.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (match12) {
+    let hours = Number(match12[1]);
+    const mins = Number(match12[2]);
+    if (hours < 1 || hours > 12 || mins < 0 || mins > 59) return null;
+    const period = match12[3].toUpperCase();
+    if (period === 'PM' && hours !== 12) hours += 12;
+    if (period === 'AM' && hours === 12) hours = 0;
+    return hours * 60 + mins;
+  }
+  const match24 = trimmed.match(/^(\d{1,2}):(\d{2})$/);
+  if (match24) {
+    const hours = Number(match24[1]);
+    const mins = Number(match24[2]);
+    if (hours < 0 || hours > 23 || mins < 0 || mins > 59) return null;
+    return hours * 60 + mins;
+  }
+  return null;
 };
 
 const getSlotPlannedMinutes = (slot: RoutineSlot): number => {
@@ -199,7 +210,7 @@ export default function PlanTimeTracker({
   const getDayStatus = (dk: DayKey): 'logged' | 'pending' | 'none' => {
     const iso = weekDates[dk];
     const plan = WEEKLY_SYSTEM[dk];
-    const checks = routineChecks[`${todayISO}:${dk}`] || {};
+    const checks = routineChecks[`${iso}:${dk}`] || {};
     const dayCustomTasks = tasks.filter((t) => t.date === iso);
 
     const hasTracked =
@@ -208,8 +219,7 @@ export default function PlanTimeTracker({
       activeTracker?.date === iso;
 
     const hasChecked =
-      dk === todayDayKey &&
-      (plan.slots.some((s) => checks[s.id]) || dayCustomTasks.some((t) => t.done));
+      plan.slots.some((s) => checks[s.id]) || dayCustomTasks.some((t) => t.done);
 
     if (hasTracked || hasChecked) return 'logged';
     if (iso <= todayISO || dayCustomTasks.length > 0) return 'pending';

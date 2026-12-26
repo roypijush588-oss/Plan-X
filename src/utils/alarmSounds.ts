@@ -228,13 +228,22 @@ export const previewWebAlarmSound = (
   try {
     const audio = new Audio(option.wavUrl);
     activeAudioEl = audio;
-    audio.onended = finish;
+    audio.onended = () => {
+      if (activeAudioEl !== audio) return;
+      finish();
+    };
     audio.onerror = () => {
+      if (activeAudioEl !== audio) return;
+      if (previewStopTimer !== null) {
+        window.clearTimeout(previewStopTimer);
+        previewStopTimer = null;
+      }
       playSynthAlarmPhrase(option.id);
       previewStopTimer = window.setTimeout(finish, 2200);
     };
     previewStopTimer = window.setTimeout(finish, 3600);
     void audio.play().catch(() => {
+      if (activeAudioEl !== audio) return;
       playSynthAlarmPhrase(option.id);
     });
   } catch {

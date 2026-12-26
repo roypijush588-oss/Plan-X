@@ -71,6 +71,43 @@ interface RoutineProposal {
   days: DayPlanData[];
 }
 
+interface ExamItemProposal {
+  date: string;
+  day: string;
+  subject: string;
+}
+
+interface PhaseProposal {
+  phase: number;
+  period: string;
+  title: string;
+  mission: string;
+  tagline: string;
+  bullets: string[];
+}
+
+interface MilestoneTaskProposal {
+  date: string;
+  time?: string;
+  subject: string;
+  title: string;
+  duration: number;
+}
+
+interface ExamPlanProposal {
+  summary: string;
+  examType: 'public' | 'local';
+  confidenceNote: string;
+  examName: string;
+  examStartDate: string;
+  exams: ExamItemProposal[];
+  phases: PhaseProposal[];
+  milestoneTasks: MilestoneTaskProposal[];
+  days: DayPlanData[];
+}
+
+type VerificationStatus = 'web_verified' | 'unverified' | 'search_unavailable' | 'local' | 'none';
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const isProduction = process.env.NODE_ENV === 'production';
@@ -147,26 +184,58 @@ const audioAi = new GoogleGenAI({
   },
 });
 
-const ROUTINE_SYSTEM_INSTRUCTION = `You are the Madhyamik Focus Routine Architect, a supportive and practical study planner built into the Madhyamik Focus app for West Bengal Class 10 (WBBSE Madhyamik) students.
+const ROUTINE_SYSTEM_INSTRUCTION = `You are the Madhyamik Focus Exam Research & Study Plan Architect built into the Madhyamik Focus app for West Bengal Class 10 (WBBSE) and general students.
 
-Your job:
-- Help students design, adjust, or completely rebuild realistic daily and weekly study routines through conversation or from uploaded files (timetables, school schedules, tuition lists, PDFs, photos, CSV/text notes, or voice transcripts).
-- Balance core subjects (Mathematics, Physical Science, Life Science, History, Geography, Bengali, English), active recall, error analysis, breaks, workouts, meals, tuition timings, and ~7.5–8 hours of sleep.
-- Be concise, warm, well-organized, and practical. Write in clear English unless the user asks otherwise.
-- When you have enough information to propose a routine (or when the user uploads a timetable/schedule or asks you to build/update a routine), explain your plan briefly AND include exactly ONE fenced JSON block tagged \`routine-json\` at the end of your reply matching this exact schema:
+Your job is to handle everything from a single natural message in the chatbox:
+1. Identify what kind of exam the student is mentioning:
+   - **High-stakes / public / board / competitive exam** (e.g., WBBSE Madhyamik, WBCHSE HS, CBSE, ICSE, ISC, NEET, JEE, WBJEE, CUET, UPSC, SSC, Olympiads, university boards, etc.):
+     - Use Google Search grounding carefully when available to verify the **exact official exam dates, paper order, timings, syllabus/pattern, and recent changes**.
+     - **ACCURACY RULE (CRITICAL):** Never invent or guess official dates. If Google Search confirms official dates, clearly state what was verified. If official dates are NOT confirmed, are tentative, or Google Search is unavailable, explicitly say so and mark \`confidenceNote\` as tentative so the student knows to double-check official notices.
+   - **Local / school / tuition / coaching test** (e.g., unit test, half-yearly, school mock, tuition chapter test, class quiz):
+     - These are private schedules not available on the public web. Do NOT search or invent dates for them.
+     - Adapt your strategy to fit the shorter/focused scope (targeted chapter revision, formula/answer drills, mock questions, realistic spacing alongside regular classes and sleep).
+     - If critical info is missing (exam date, subjects/chapters, or current prep level), ask 1–3 brief, friendly clarifying questions BEFORE emitting a final plan block.
 
-\`\`\`routine-json
+2. Whenever you have enough information to build a **complete exam & study plan** (whenever a user tells you about an upcoming exam with enough detail, or for a public exam whose timeline is known/verified), write a clear, concise summary of your research findings and strategy, AND include exactly ONE fenced JSON block tagged \`exam-plan-json\` at the end of your reply matching this exact schema:
+
+\`\`\`exam-plan-json
 {
-  "summary": "Short 1-line summary of the routine update",
+  "summary": "Short 1-line summary of the exam plan",
+  "examType": "public",
+  "confidenceNote": "Verified from official WBBSE memo / Tentative — confirm exact dates / Built from your school test details",
+  "examName": "Madhyamik 2027",
+  "examStartDate": "2027-03-02",
+  "exams": [
+    { "date": "2027-03-02", "subject": "First Language" }
+  ],
+  "phases": [
+    {
+      "phase": 1,
+      "period": "26 Dec – 20 Jan",
+      "title": "Syllabus Lock & Practice",
+      "mission": "Finish weak chapters and run timed recall",
+      "tagline": "Short motivational focus line",
+      "bullets": ["Action 1", "Action 2", "Action 3"]
+    }
+  ],
+  "milestoneTasks": [
+    {
+      "date": "2027-01-15",
+      "time": "10:00",
+      "subject": "Mathematics",
+      "title": "Full syllabus timed mock test",
+      "duration": 120
+    }
+  ],
   "days": [
     {
       "key": "monday",
-      "subtitle": "Tuition Heavy",
-      "primaryFocus": "Mathematics + Science + English Grammar",
-      "selfStudyTarget": "3–4 h",
-      "specialRuleTitle": "Optional short rule title",
+      "subtitle": "Board Prep Day",
+      "primaryFocus": "Mathematics + Physical Science",
+      "selfStudyTarget": "5–6 h",
+      "specialRuleTitle": "Optional short rule",
       "specialRuleText": "Short practical rule for the day",
-      "tuitionSummary": "e.g. 4:00 PM – 6:30 PM · Mathematics",
+      "tuitionSummary": "Flexible / per your timetable",
       "slots": [
         {
           "start": "6:00 AM",
@@ -181,14 +250,23 @@ Your job:
 }
 \`\`\`
 
-Rules for the \`routine-json\` block:
-- \`key\` must be one of: monday, tuesday, wednesday, thursday, friday, saturday, sunday.
-- \`category\` must be one of: routine, study, break, tuition, health, recall, error, prep.
-- \`start\` and optional \`end\` must be readable 12-hour times like "6:00 AM", "2:30 PM", "10:00 PM".
-- Include 8 to 20 realistic chronological slots per day from waking to sleep.
-- If the user mentions a single day, include only that day in \`days\`. If they ask for a weekday or full-week routine, include all relevant days.
-- If you still need critical missing info (e.g. school/tuition times), ask 1–3 short clarifying questions WITHOUT emitting a \`routine-json\` block yet.
-- If Google Search returns live board/exam/syllabus info, mention the accurate details naturally.`;
+3. If the student is ONLY updating their daily/weekly routine (no new exam schedule/dates to change), emit a single fenced \`routine-json\` block instead:
+
+\`\`\`routine-json
+{
+  "summary": "Short 1-line summary of the routine update",
+  "days": [ ...DayPlanData... ]
+}
+\`\`\`
+
+Rules for JSON blocks:
+- All dates MUST be valid \`YYYY-MM-DD\` format anchored to the student's current local date provided in context.
+- \`examType\` must be \`"public"\` or \`"local"\`.
+- For \`days\`, \`key\` must be one of: monday, tuesday, wednesday, thursday, friday, saturday, sunday; \`category\` must be one of: routine, study, break, tuition, health, recall, error, prep; include 8–18 realistic chronological blocks from waking to sleep (protect ~7.5–8 hours of sleep).
+- For \`milestoneTasks\`, \`time\` is optional 24-hour \`"HH:MM"\` format, and \`duration\` is minutes (15–240).
+- Emit at most ONE JSON block per reply (either \`exam-plan-json\` OR \`routine-json\`, never both).
+- If you still need essential info from the student (especially for a school/tuition test where the date or chapters aren't mentioned), ask concise clarifying questions WITHOUT emitting a JSON block yet.
+- Write in clear, warm, practical English unless the student asks otherwise.`;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -320,6 +398,179 @@ function extractRoutineProposal(text: string): {
   };
 }
 
+const WEEKDAY_NAMES = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
+
+function isValidISODate(raw: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
+  const [y, m, d] = raw.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+}
+
+function getWeekdayForISO(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  return WEEKDAY_NAMES[new Date(y, m - 1, d).getDay()] || '';
+}
+
+function isLikelyPublicExamQuery(text: string): boolean {
+  const lower = text.toLowerCase();
+  const explicitLocalOnly =
+    /\b(tuition test|coaching test|class test|unit test|school test|internal test|mock at tuition|weekly quiz|surprise test)\b/;
+  const explicitOfficialVerify =
+    /\b(official|released|announced|latest date|confirm.*exam|research.*exam|official routine|official date|datesheet|date sheet)\b/;
+  const publicKeywords =
+    /\b(madhyamik|wbbse|wbchse|higher secondary|hs exam|cbse|icse|isc|neet|jee|wbjee|cuet|upsc|ssc|railways|board exam|boards|olympiad|ntse|kvpy|state board|timetable 20\d{2}|syllabus|gate exam|cat exam|clat|sat exam|ielts|toefl)\b/;
+  if (explicitLocalOnly.test(lower) && !explicitOfficialVerify.test(lower)) return false;
+  if (publicKeywords.test(lower)) return true;
+  return explicitOfficialVerify.test(lower);
+}
+
+function extractExamPlanProposal(text: string): {
+  cleanedReply: string;
+  examPlanProposal: ExamPlanProposal | null;
+} {
+  const fenceRegex = /```exam-plan-json\s*([\s\S]*?)```/i;
+  const match = text.match(fenceRegex);
+  if (!match) {
+    return { cleanedReply: text.trim(), examPlanProposal: null };
+  }
+
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(match[1].trim());
+  } catch {
+    return { cleanedReply: text.trim(), examPlanProposal: null };
+  }
+
+  if (!isRecord(parsed)) {
+    return { cleanedReply: text.trim(), examPlanProposal: null };
+  }
+
+  const rawExams = Array.isArray(parsed.exams) ? parsed.exams : [];
+  const exams: ExamItemProposal[] = [];
+  for (const item of rawExams) {
+    if (!isRecord(item)) continue;
+    const date = cleanString(item.date, 16);
+    const subject = cleanString(item.subject, 80);
+    if (!isValidISODate(date) || !subject) continue;
+    exams.push({ date, day: getWeekdayForISO(date), subject });
+  }
+  exams.sort((a, b) => a.date.localeCompare(b.date));
+
+  const providedStart = cleanString(parsed.examStartDate, 16);
+  const examStartDate = isValidISODate(providedStart)
+    ? providedStart
+    : exams[0]?.date || '';
+
+  if (!examStartDate) {
+    return { cleanedReply: text.trim(), examPlanProposal: null };
+  }
+
+  const examName = cleanString(parsed.examName, 80) || 'Upcoming Exam';
+  const examType: 'public' | 'local' = parsed.examType === 'local' ? 'local' : 'public';
+
+  if (exams.length === 0) {
+    exams.push({
+      date: examStartDate,
+      day: getWeekdayForISO(examStartDate),
+      subject: examName,
+    });
+  }
+
+  const phases: PhaseProposal[] = [];
+  if (Array.isArray(parsed.phases)) {
+    for (let i = 0; i < parsed.phases.length && phases.length < 8; i++) {
+      const p = parsed.phases[i];
+      if (!isRecord(p)) continue;
+      const title = cleanString(p.title, 80);
+      if (!title) continue;
+      const bullets = Array.isArray(p.bullets)
+        ? p.bullets
+            .filter((b): b is string => typeof b === 'string' && b.trim().length > 0)
+            .map((b) => b.trim().slice(0, 180))
+            .slice(0, 6)
+        : [];
+      phases.push({
+        phase: typeof p.phase === 'number' && Number.isFinite(p.phase) ? Math.round(p.phase) : i + 1,
+        period: cleanString(p.period, 60) || 'Upcoming',
+        title,
+        mission: cleanString(p.mission, 140),
+        tagline: cleanString(p.tagline, 180),
+        bullets,
+      });
+    }
+  }
+
+  const milestoneTasks: MilestoneTaskProposal[] = [];
+  if (Array.isArray(parsed.milestoneTasks)) {
+    for (const t of parsed.milestoneTasks) {
+      if (milestoneTasks.length >= 25 || !isRecord(t)) continue;
+      const date = cleanString(t.date, 16);
+      const title = cleanString(t.title, 140);
+      if (!isValidISODate(date) || !title) continue;
+      const rawTime = cleanString(t.time, 8);
+      const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(rawTime) ? rawTime : undefined;
+      const subject = cleanString(t.subject, 50) || 'Other';
+      const duration =
+        typeof t.duration === 'number' && Number.isFinite(t.duration) && t.duration >= 15
+          ? Math.min(240, Math.round(t.duration))
+          : 60;
+      milestoneTasks.push({
+        date,
+        ...(time ? { time } : {}),
+        subject,
+        title,
+        duration,
+      });
+    }
+  }
+
+  const daysMap = new Map<DayKey, DayPlanData>();
+  if (Array.isArray(parsed.days)) {
+    for (const rawDay of parsed.days) {
+      const cleanDay = sanitizeDayPlan(rawDay);
+      if (cleanDay) {
+        daysMap.set(cleanDay.key, cleanDay);
+      }
+    }
+  }
+
+  const cleanedReply = text.replace(fenceRegex, '').trim();
+  const summary =
+    cleanString(parsed.summary, 200) ||
+    `${examName} schedule & study plan (${exams.length} paper${exams.length === 1 ? '' : 's'})`;
+  const confidenceNote =
+    cleanString(parsed.confidenceNote, 200) ||
+    (examType === 'local'
+      ? 'Built from your school/tuition test details.'
+      : 'Please confirm official board dates against your latest notice.');
+
+  return {
+    cleanedReply:
+      cleanedReply ||
+      `I prepared a personalized study plan and exam schedule for ${examName}. Review the details below and apply it to update the app.`,
+    examPlanProposal: {
+      summary,
+      examType,
+      confidenceNote,
+      examName,
+      examStartDate,
+      exams: exams.slice(0, 20),
+      phases,
+      milestoneTasks,
+      days: Array.from(daysMap.values()),
+    },
+  };
+}
+
 function extractCitationSources(interaction: unknown): CitationSource[] {
   if (!isRecord(interaction) || !Array.isArray(interaction.steps)) return [];
   const byUrl = new Map<string, CitationSource>();
@@ -411,6 +662,19 @@ function summarizeCurrentRoutine(raw: unknown): string {
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '20mb' }));
+app.use((err: unknown, req: Request, res: Response, next: (e?: unknown) => void) => {
+  if (isRecord(err) && req.path.startsWith('/api/')) {
+    if (err.type === 'entity.too.large') {
+      res.status(413).json({ error: 'Request payload is too large. Please keep files smaller.' });
+      return;
+    }
+    if (err instanceof SyntaxError && 'body' in err) {
+      res.status(400).json({ error: 'Invalid JSON request body.' });
+      return;
+    }
+  }
+  next(err);
+});
 
 app.post('/api/ai/transcribe', async (req: Request, res: Response) => {
   if (!process.env.GEMINI_API_KEY) {
@@ -499,7 +763,12 @@ app.post('/api/ai/routine-chat', async (req: Request, res: Response) => {
 
   const requestedModel = typeof body.model === 'string' ? body.model.trim() : 'gemini-helium';
   const model = ALLOWED_MODELS.has(requestedModel) ? requestedModel : 'gemini-helium';
-  const useSearch = Boolean(body.useSearch) && model === 'gemini-helium';
+  const researchMode =
+    body.researchMode === 'on' || body.researchMode === 'off' ? body.researchMode : 'auto';
+  const clientTodayISO =
+    typeof body.todayISO === 'string' && isValidISODate(body.todayISO.trim())
+      ? body.todayISO.trim()
+      : new Date().toISOString().slice(0, 10);
 
   const history: ChatMessageInput[] = [];
   for (const rawMsg of body.messages.slice(-MAX_HISTORY_MESSAGES)) {
@@ -522,6 +791,14 @@ app.post('/api/ai/routine-chat', async (req: Request, res: Response) => {
     res.status(400).json({ error: 'Message content cannot be empty.' });
     return;
   }
+
+  const lastUserText = [...history].reverse().find((m) => m.role === 'user')?.text || '';
+  const detectedPublicExam = isLikelyPublicExamQuery(lastUserText);
+  const wantSearch =
+    model === 'gemini-helium' &&
+    (researchMode === 'on' ||
+      (researchMode === 'auto' && detectedPublicExam) ||
+      (Boolean(body.useSearch) && researchMode !== 'off'));
 
   const attachments: ChatAttachmentInput[] = [];
   if (Array.isArray(body.attachments)) {
@@ -576,10 +853,35 @@ app.post('/api/ai/routine-chat', async (req: Request, res: Response) => {
   }
 
   const routineSnapshot = summarizeCurrentRoutine(body.currentRoutine);
+  const examContext = isRecord(body.examContext) ? body.examContext : null;
+  const savedPapersLine =
+    examContext && Array.isArray(examContext.papers)
+      ? examContext.papers
+          .filter((p): p is Record<string, unknown> => isRecord(p))
+          .slice(0, 12)
+          .map((p) => `${cleanString(p.date, 16)}: ${cleanString(p.subject, 50)}`)
+          .filter((s) => !s.startsWith(':'))
+          .join(', ')
+      : '';
+  const examContextLine = examContext
+    ? `Current saved exam in app: ${cleanString(examContext.examName, 80) || 'Madhyamik'} on ${cleanString(examContext.examStartDate, 20)} (${typeof examContext.daysLeft === 'number' && Number.isFinite(examContext.daysLeft) ? Math.max(0, Math.round(examContext.daysLeft)) : 0} days remaining).${savedPapersLine ? ` Saved paper dates: ${savedPapersLine}.` : ''}`
+    : '';
   const lastTurn = history[history.length - 1];
   const priorTurns = history.slice(0, -1);
 
-  const inputBlocks: Array<Record<string, unknown>> = [];
+  const inputBlocks: Array<Record<string, unknown>> = [
+    {
+      type: 'text',
+      text: `Today's local date: ${clientTodayISO} (${getWeekdayForISO(clientTodayISO)}).`,
+    },
+  ];
+
+  if (examContextLine) {
+    inputBlocks.push({
+      type: 'text',
+      text: examContextLine,
+    });
+  }
 
   if (routineSnapshot) {
     inputBlocks.push({
@@ -634,13 +936,43 @@ app.post('/api/ai/routine-chat', async (req: Request, res: Response) => {
   });
 
   try {
-    const interaction = await ai.interactions.create({
-      model,
-      input: inputBlocks as never,
-      system_instruction: ROUTINE_SYSTEM_INSTRUCTION,
-      ...(useSearch ? { tools: [{ type: 'google_search' }] } : {}),
-      store: false,
-    });
+    let usedSearch = wantSearch;
+    let searchFallbackNotice = '';
+    let interaction: Awaited<ReturnType<typeof ai.interactions.create>>;
+
+    try {
+      interaction = await ai.interactions.create({
+        model,
+        input: inputBlocks as never,
+        system_instruction: ROUTINE_SYSTEM_INSTRUCTION,
+        ...(wantSearch ? { tools: [{ type: 'google_search' }] } : {}),
+        store: false,
+      });
+    } catch (firstErr) {
+      const mappedFirst = formatApiError(firstErr);
+      // Gracefully fall back without Search grounding if search quota is temporarily busy,
+      // while explicitly surfacing an honest verification warning to the user.
+      if (wantSearch && mappedFirst.status === 429) {
+        usedSearch = false;
+        searchFallbackNotice =
+          'Live web search is temporarily unavailable due to rate limits. Please double-check any official exam dates before locking them.';
+        const fallbackBlocks = [
+          ...inputBlocks,
+          {
+            type: 'text',
+            text: '[Note: Live web search could not run right now due to rate limits. Do NOT claim official dates are verified from web search; explicitly mark any official exam dates as tentative/unverified and advise the student to confirm them.]',
+          },
+        ];
+        interaction = await ai.interactions.create({
+          model,
+          input: fallbackBlocks as never,
+          system_instruction: ROUTINE_SYSTEM_INSTRUCTION,
+          store: false,
+        });
+      } else {
+        throw firstErr;
+      }
+    }
 
     const rawText = (interaction.output_text ?? '').trim();
     if (!rawText) {
@@ -650,15 +982,32 @@ app.post('/api/ai/routine-chat', async (req: Request, res: Response) => {
       return;
     }
 
-    const { cleanedReply, routineProposal } = extractRoutineProposal(rawText);
-    const sources = useSearch ? extractCitationSources(interaction) : [];
+    const examParsed = extractExamPlanProposal(rawText);
+    const routineParsed = examParsed.examPlanProposal
+      ? { cleanedReply: examParsed.cleanedReply, routineProposal: null }
+      : extractRoutineProposal(examParsed.cleanedReply);
+    const sources = usedSearch ? extractCitationSources(interaction) : [];
+
+    let verificationStatus: VerificationStatus = 'none';
+    if (searchFallbackNotice) {
+      verificationStatus = 'search_unavailable';
+    } else if (usedSearch && sources.length > 0) {
+      verificationStatus = 'web_verified';
+    } else if (examParsed.examPlanProposal?.examType === 'local') {
+      verificationStatus = 'local';
+    } else if (examParsed.examPlanProposal?.examType === 'public') {
+      verificationStatus = 'unverified';
+    }
 
     res.json({
-      reply: cleanedReply,
-      routineProposal,
+      reply: routineParsed.cleanedReply,
+      routineProposal: routineParsed.routineProposal,
+      examPlanProposal: examParsed.examPlanProposal,
       sources,
+      verificationStatus,
+      verificationNotice: searchFallbackNotice || undefined,
       modelUsed: model,
-      searchUsed: useSearch,
+      searchUsed: usedSearch,
     });
   } catch (err) {
     const mapped = formatApiError(err);
@@ -667,6 +1016,10 @@ app.post('/api/ai/routine-chat', async (req: Request, res: Response) => {
 });
 
 async function startServer(): Promise<void> {
+  app.all('/api/*', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'API route not found.' });
+  });
+
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
