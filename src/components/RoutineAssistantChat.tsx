@@ -570,7 +570,7 @@ export const RoutineAssistantChat: React.FC<RoutineAssistantChatProps> = ({
       <div className="routine-chat-header">
         <div>
           <div className="card-title routine-chat-title">
-            <MessageSquareText size={16} /> Routine Builder Chat
+            <MessageSquareText size={16} /> Study assistant
           </div>
           <div className="card-sub">
             Tell me about any upcoming exam — I&apos;ll research official details for public exams, tailor local school or tuition tests to your schedule, and build your full plan.

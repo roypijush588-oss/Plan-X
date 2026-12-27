@@ -20,6 +20,10 @@ import {
   Square,
   Trash2,
   Volume2,
+  House,
+  ListChecks,
+  Timer,
+  Ellipsis,
 } from 'lucide-react';
 import {
   DayKey,
@@ -104,7 +108,8 @@ type PageId =
   | 'timer'
   | 'analytics'
   | 'updates'
-  | 'settings';
+  | 'settings'
+  | 'more';
 
 type TaskFilter = 'all' | 'today' | 'selected' | 'pending' | 'done';
 type CalendarMode = 'week' | 'month';
@@ -953,7 +958,8 @@ export default function App() {
 
   const navigate = (page: PageId) => {
     setActivePage(page);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: calm ? 'auto' : 'smooth' });
   };
 
   // Planner custom task form state
@@ -2299,7 +2305,7 @@ export default function App() {
 
   const crumbLabel =
     activePage === 'chat'
-      ? 'Workspace / Routine Chat'
+      ? 'Workspace / Study assistant'
       : `Workspace / ${activePage[0].toUpperCase() + activePage.slice(1)}`;
 
   const renderSlotRow = (
@@ -2360,7 +2366,7 @@ export default function App() {
             className={`nav-btn ${activePage === 'overview' ? 'active' : ''}`}
             onClick={() => navigate('overview')}
           >
-            <span className="nav-ico">⌂</span>Overview
+            <span className="nav-ico">⌂</span>Today
           </button>
           <button
             type="button"
@@ -2374,7 +2380,7 @@ export default function App() {
             className={`nav-btn ${activePage === 'routine' ? 'active' : ''}`}
             onClick={() => navigate('routine')}
           >
-            <span className="nav-ico">▤</span>Exam Routine
+            <span className="nav-ico">▤</span>Exams
           </button>
           <button
             type="button"
@@ -2384,7 +2390,7 @@ export default function App() {
             <span className="nav-ico">
               <MessageSquareText size={15} />
             </span>
-            Routine Chat
+            Study assistant
           </button>
           <button
             type="button"
@@ -2456,77 +2462,37 @@ export default function App() {
           </div>
         </header>
 
-        {/* Overview */}
-        <section className={`page ${activePage === 'overview' ? 'active' : ''}`}>
-          <div className="hero">
-            <div className="hero-left">
-              <div className="eyebrow">
-                Your exam journey · {effectiveExamStartDate.slice(0, 4)}
-              </div>
-              <h1>Make every study session count.</h1>
-              <p>
-                Your personal space to plan chapters, stay consistent and prepare for {effectiveExamName}.
-              </p>
-            </div>
-            <div className="hero-right">
-              <div className="count-num">{rawDaysToFirstExam < 0 ? 'Done' : daysToFirstExam}</div>
-              <div>
-                <div className="count-label">
-                  {rawDaysToFirstExam < 0
-                    ? 'Exam completed'
-                    : rawDaysToFirstExam === 0
-                      ? 'Exam day!'
-                      : 'Days to first paper'}
+        {/* Today */}
+        <section className={`page today-page ${activePage === 'overview' ? 'active' : ''}`}>
+          <h1 className="today-title">Today</h1>
+
+          <button type="button" className="today-count" onClick={() => setExamPlanModalOpen(true)}>
+            <strong>{rawDaysToFirstExam < 0 ? '✓' : daysToFirstExam}</strong>
+            <span>
+              {rawDaysToFirstExam < 0
+                ? 'Exam completed'
+                : rawDaysToFirstExam === 0
+                  ? 'Exam day!'
+                  : 'days to first paper'}
+              <small>{formatExamLongDate(effectiveExamStartDate)} · Change</small>
+            </span>
+          </button>
+
+          {(() => {
+            const next = todayOverviewSlots.find(({ slot }) => !todayChecks[slot.id]);
+            if (!next) return null;
+            return (
+              <div className="today-next">
+                <div className="today-next-label">
+                  {next.isNow ? 'Now' : 'Next'} · {next.slot.start}
                 </div>
-                <div className="count-date">{formatExamLongDate(effectiveExamStartDate)}</div>
-                <button
-                  type="button"
-                  className="hero-exam-btn"
-                  onClick={() => setExamPlanModalOpen(true)}
-                >
-                  {hasCustomExamPlan ? 'Change exam date' : 'Set exam date'}
+                <div className="today-next-title">{next.slot.title}</div>
+                <button type="button" className="primary-btn" onClick={() => navigate('timer')}>
+                  Start timer
                 </button>
               </div>
-            </div>
-          </div>
-
-          <div className="grid stats">
-            <div className="stat">
-              <div className="stat-head">
-                Study time · this week <span className="stat-icon">◷</span>
-              </div>
-              <div className="stat-value">{minsText(weekMinutes)}</div>
-              <div className="stat-note">Recorded focus sessions</div>
-            </div>
-            <div className="stat">
-              <div className="stat-head">
-                Tasks completed <span className="stat-icon">✓</span>
-              </div>
-              <div
-                className="stat-value battery-pct"
-                style={getBatteryCompletionVars(todayRoutineRate)}
-              >
-                {todayRoutineRate}%
-              </div>
-              <div className="stat-note">
-                {todayRoutineDone} of {todayRoutineTotal} routine blocks
-              </div>
-            </div>
-            <div className="stat">
-              <div className="stat-head">
-                Today&apos;s focus <span className="stat-icon">◎</span>
-              </div>
-              <div className="stat-value">{minsText(todaysFocusMinutes)}</div>
-              <div className="stat-note">Completed timer sessions</div>
-            </div>
-            <div className="stat">
-              <div className="stat-head">
-                Next exam <span className="stat-icon">⌁</span>
-              </div>
-              <div className="stat-value">{currentExam.subject}</div>
-              <div className="stat-note">{fmtDate(currentExam.date)}</div>
-            </div>
-          </div>
+            );
+          })()}
 
           {nextSecondaryExam && (() => {
             const diff = dayDiff(nextSecondaryExam.date);
@@ -2555,14 +2521,11 @@ export default function App() {
             );
           })()}
 
-          <div className="card">
-            <div className="card-head">
-              <div>
-                <div className="card-title">Today&apos;s study plan</div>
-                <div className="card-sub">
-                  {todayDayPlan.label} — {todayDayPlan.subtitle} ({todayDayPlan.selfStudyTarget})
-                </div>
-              </div>
+          <div>
+            <div className="today-list-head">
+              <span>
+                {todayRoutineDone} of {todayRoutineTotal} done
+              </span>
               <button
                 type="button"
                 className="text-link"
@@ -2572,79 +2535,46 @@ export default function App() {
                   navigate('planner');
                 }}
               >
-                Manage plan →
+                Full plan
               </button>
             </div>
-            <div className="task-list">
-              {todayOverviewSlots.length > 0 ? (
-                todayOverviewSlots.map(({ slot, isNow }) => {
-                  const done = Boolean(todayChecks[slot.id]);
-                  return (
-                    <div key={slot.id} className={`task ${done ? 'done' : ''}`}>
-                      <input
-                        type="checkbox"
-                        checked={done}
-                        onChange={() => toggleRoutineSlot(today, todayDayKey, slot.id)}
-                        aria-label={`Mark ${slot.title} completed`}
-                      />
-                      <div className="task-main">
-                        <div className="task-name">{slot.title}</div>
-                        <div className="task-meta">
-                          {slot.start}
-                          {slot.end ? ` – ${slot.end}` : ''} · {slot.meta}
-                        </div>
-                      </div>
-                      <span className={`tag ${done || isNow ? 'teal' : ''}`}>
-                        {done ? 'Done' : isNow ? 'Now' : 'Planned'}
-                      </span>
-                    </div>
-                  );
-                })
-              ) : (
-                <div className="empty">
-                  No remaining blocks for today. Open Manage plan to review earlier tasks.
-                </div>
-              )}
+            <div className="progress-track">
+              <div className="progress-fill" style={{ width: `${todayRoutineRate}%` }} />
             </div>
+            {todayOverviewSlots.length > 0 ? (
+              todayOverviewSlots.map(({ slot }) => (
+                <label key={slot.id} className={`today-row ${todayChecks[slot.id] ? 'done' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(todayChecks[slot.id])}
+                    onChange={() => toggleRoutineSlot(today, todayDayKey, slot.id)}
+                  />
+                  <span className="today-row-name">{slot.title}</span>
+                  <span className="today-row-time">{slot.start}</span>
+                </label>
+              ))
+            ) : (
+              <div className="empty">No more blocks today. Open Full plan to review earlier ones.</div>
+            )}
           </div>
+        </section>
 
-          <div className="grid two-col mt-16">
-            <div className="card">
-              <div className="card-head">
-                <div>
-                  <div className="card-title">This week&apos;s focus</div>
-                  <div className="card-sub">Hours saved from your completed timer sessions.</div>
-                </div>
-                <button type="button" className="text-link" onClick={() => navigate('analytics')}>
-                  Full progress →
-                </button>
-              </div>
-              <WeekBars sessions={weekSessions} />
-            </div>
-
-            <div className="card">
-              <div className="card-head">
-                <div>
-                  <div className="card-title">Quick actions</div>
-                  <div className="card-sub">Jump straight into your next task.</div>
-                </div>
-              </div>
-              <div className="grid quick-actions-grid">
-                <button type="button" className="secondary-btn" onClick={() => navigate('timer')}>
-                  ◷ Start focus
-                </button>
-                <button type="button" className="secondary-btn" onClick={() => navigate('analytics')}>
-                  ▥ View progress
-                </button>
-                <button type="button" className="secondary-btn" onClick={() => navigate('planner')}>
-                  ＋ Study plan
-                </button>
-                <button type="button" className="secondary-btn" onClick={() => navigate('routine')}>
-                  ▤ Exam routine
-                </button>
-              </div>
-            </div>
-          </div>
+        {/* More */}
+        <section className={`page more-page ${activePage === 'more' ? 'active' : ''}`}>
+          <h1 className="today-title">More</h1>
+          {(
+            [
+              ['analytics', 'Progress', 'Study time and subjects'],
+              ['chat', 'Study assistant', 'Build or change your routine'],
+              ['updates', 'Board updates', 'Notices about the exam'],
+              ['settings', 'Settings and data', 'Reminders, alarm sound and backup'],
+            ] as const
+          ).map(([page, title, hint]) => (
+            <button key={page} type="button" className="more-row" onClick={() => navigate(page)}>
+              <strong>{title}</strong>
+              <span>{hint}</span>
+            </button>
+          ))}
         </section>
 
         {/* Study Planner — Routine at top, extra tasks, and Weekly/Monthly Calendar at bottom */}
@@ -3651,9 +3581,9 @@ export default function App() {
           </div>
         </section>
 
-        {/* Routine Builder Chat */}
+        {/* Study assistant */}
         <section className={`page routine-chat-page ${activePage === 'chat' ? 'active' : ''}`}>
-          <div className="section-title">Routine Builder Chat</div>
+          <div className="section-title">Study assistant</div>
           <p className="section-desc">
             Create or adjust your daily and weekly study routine through conversation, timetable uploads, or voice notes.
           </p>
@@ -4059,45 +3989,32 @@ export default function App() {
         </section>
       </main>
 
-      <nav className="mobile-nav">
-        <button
-          type="button"
-          className={activePage === 'overview' ? 'active' : ''}
-          onClick={() => navigate('overview')}
-        >
-          <span>⌂</span>Home
-        </button>
-        <button
-          type="button"
-          className={activePage === 'planner' ? 'active' : ''}
-          onClick={() => navigate('planner')}
-        >
-          <span>▦</span>Plan
-        </button>
-        <button
-          type="button"
-          className={activePage === 'timer' ? 'active' : ''}
-          onClick={() => navigate('timer')}
-        >
-          <span>◷</span>Timer
-        </button>
-        <button
-          type="button"
-          className={activePage === 'routine' ? 'active' : ''}
-          onClick={() => navigate('routine')}
-        >
-          <span>▤</span>Routine
-        </button>
-        <button
-          type="button"
-          className={activePage === 'chat' ? 'active' : ''}
-          onClick={() => navigate('chat')}
-        >
-          <span className="mobile-nav-svg">
-            <MessageSquareText size={17} />
-          </span>
-          Chat
-        </button>
+      <nav className="mobile-nav" aria-label="Main">
+        {(
+          [
+            ['overview', 'Today', House],
+            ['planner', 'Plan', ListChecks],
+            ['timer', 'Focus', Timer],
+            ['routine', 'Exams', CalendarDays],
+            ['more', 'More', Ellipsis],
+          ] as const
+        ).map(([page, label, Icon]) => {
+          const current =
+            activePage === page ||
+            (page === 'more' && ['analytics', 'chat', 'updates', 'settings'].includes(activePage));
+          return (
+            <button
+              key={page}
+              type="button"
+              className={current ? 'active' : ''}
+              aria-current={current ? 'page' : undefined}
+              onClick={() => navigate(page)}
+            >
+              <Icon size={20} aria-hidden="true" />
+              {label}
+            </button>
+          );
+        })}
       </nav>
 
       {addTaskModalOpen && (
